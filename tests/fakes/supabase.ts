@@ -4,7 +4,7 @@ type Row = Record<string, any>;
 
 export const cloud = {
   tables: new Map<string, Row[]>(),
-  /** Sunucuda henüz olmayan sütunlar: { tablo: [sütun] }. */
+  /** Sunucuda henüz olmayan sütunlar: { tablo: [sütun] }; ["*"] = tablo yok. */
   missing: {} as Record<string, string[]>,
   userId: "u1" as string | null,
   offline: false,
@@ -108,6 +108,15 @@ class Query {
   private run(): { data: any; error: any; count?: number } {
     cloud.requests.push({ table: this.table, op: this.op });
     if (cloud.offline) return { data: null, error: { message: "TypeError: Load failed" } };
+    if (cloud.missing[this.table]?.includes("*")) {
+      return {
+        data: null,
+        error: {
+          code: "PGRST205",
+          message: `Could not find the table 'public.${this.table}' in the schema cache`,
+        },
+      };
+    }
     const all = cloudRows(this.table);
     const match = (r: Row) => this.filters.every((f) => f(r));
     if (this.op === "upsert" || this.op === "insert") {

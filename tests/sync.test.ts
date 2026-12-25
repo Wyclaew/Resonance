@@ -214,3 +214,23 @@ test("yedek gidiş dönüş: geçmiş, tercihler, klasör ve tarz korunur; gizli
   assert.equal(rows("SELECT weight w FROM artist_prefs")[0].w, 2);
   assert.equal(rows("SELECT COUNT(*) n FROM blocked_artists")[0].n, 1);
 });
+
+test("sunucuda olmayan yeni sütun ve tablo senkronu durdurmaz; gelince eksikler gönderilir", async () => {
+  await ensureTrack(track(1));
+  run(`INSERT INTO play_history (track_id, played_at, ms_played, hour, dow, uid, is_rec, seed_artist, updated_at)
+       VALUES ('youtube:v1', 9, 5000, 1, 2, 'h1', 1, 'Tohum', 1000)`);
+  run("INSERT INTO track_features VALUES ('youtube:v1', -10, 0.3, 1, 0.2, 1, 1000)");
+  cloud.missing = { play_history: ["is_rec", "seed_artist"], track_features: ["*"] };
+  await firstSyncPushAll();
+  assert.equal(getSyncState().status, "idle");
+  assert.equal(cloudRows("play_history").length, 1);
+  assert.equal("is_rec" in cloudRows("play_history")[0], false);
+  assert.equal(cloudRows("track_features").length, 0);
+
+  cloud.missing = {}; // şema yenilendi
+  run("UPDATE settings SET value = '0' WHERE key = 'sync.lastDeepPull'");
+  await syncNow();
+  assert.equal(cloudRows("play_history")[0].is_rec, 1);
+  assert.equal(cloudRows("play_history")[0].seed_artist, "Tohum");
+  assert.equal(cloudRows("track_features").length, 1);
+});

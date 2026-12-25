@@ -106,6 +106,21 @@ create table if not exists public.recommendation_history (
   primary key (user_id, uid)
 );
 
+-- Migration v13: ses dosyasından ölçülen enerji özellikleri (lib/tasteCore.ts).
+-- Masaüstü ölçer, telefon buradan okur.
+create table if not exists public.track_features (
+  user_id    uuid not null default auth.uid(),
+  track_id   text not null,
+  rms        double precision not null,
+  bright     double precision not null,
+  low_flux   double precision not null,
+  pulse      double precision not null,
+  version    integer not null default 1,
+  updated_at bigint not null default 0,
+  synced_at  timestamptz not null default now(),
+  primary key (user_id, track_id)
+);
+
 create table if not exists public.now_playing (
   user_id     uuid not null default auth.uid(),
   device_id   text not null,
@@ -202,7 +217,7 @@ begin
   foreach tbl in array array[
     'tracks','playlists','playlist_tracks',
     'votes','play_history','recommendation_history','now_playing',
-    'blocked_artists','artist_prefs','settings','device_queue'
+    'blocked_artists','artist_prefs','settings','device_queue','track_features'
   ] loop
     execute format('drop trigger if exists trg_touch_%1$s on public.%1$I', tbl);
     execute format(
@@ -238,7 +253,7 @@ begin
   foreach tbl in array array[
     'tracks','playlists','playlist_tracks',
     'votes','play_history','recommendation_history','now_playing',
-    'blocked_artists','artist_prefs','settings','device_queue'
+    'blocked_artists','artist_prefs','settings','device_queue','track_features'
   ] loop
     execute format('drop trigger if exists trg_lww_%1$s on public.%1$I', tbl);
     execute format(
@@ -260,6 +275,7 @@ create index if not exists idx_blocked_sync  on public.blocked_artists(user_id, 
 create index if not exists idx_prefs_sync    on public.artist_prefs(user_id, synced_at);
 create index if not exists idx_settings_sync on public.settings(user_id, synced_at);
 create index if not exists idx_dq_sync       on public.device_queue(user_id, synced_at);
+create index if not exists idx_features_sync on public.track_features(user_id, synced_at);
 
 -- v1.9.6: çalma listesi klasörü (tek etiket sütunu; boş = kök).
 alter table public.playlists add column if not exists folder text;
@@ -269,6 +285,12 @@ alter table public.playlists add column if not exists folder text;
 alter table public.play_history add column if not exists context text;
 alter table public.play_history add column if not exists playlist_id text;
 alter table public.playlists add column if not exists style_json text;
+
+-- Migration v13: dinlenen parça öneri miydi, öneri hangi listede/tohumla geldi.
+alter table public.play_history add column if not exists is_rec smallint;
+alter table public.play_history add column if not exists seed_artist text;
+alter table public.recommendation_history add column if not exists playlist_id text;
+alter table public.recommendation_history add column if not exists seed_artist text;
 
 -- ── Uzaktan kumanda (v1.9.6) ──────────────────────────────────────────────
 -- Telefon → bilgisayar komutları ("çal", "sonraki", "ses 0.4"). Ses hedef
@@ -334,7 +356,7 @@ begin
   foreach tbl in array array[
     'tracks','playlists','playlist_tracks',
     'votes','play_history','recommendation_history','now_playing',
-    'blocked_artists','artist_prefs','settings','device_queue'
+    'blocked_artists','artist_prefs','settings','device_queue','track_features'
   ] loop
     execute format('alter table public.%I enable row level security', tbl);
 
@@ -368,7 +390,7 @@ begin
   foreach tbl in array array[
     'tracks','playlists','playlist_tracks',
     'votes','play_history','recommendation_history','now_playing',
-    'blocked_artists','artist_prefs','settings','device_queue',
+    'blocked_artists','artist_prefs','settings','device_queue','track_features',
     'remote_commands'
   ] loop
     -- Zaten ekliyse hata verir; yoksay.

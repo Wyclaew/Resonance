@@ -54,6 +54,13 @@ type TableSpec = {
    * Bu yüzden tablonun ilk push'undan ÖNCE bir kez buluttan doldurulur.
    */
   fillOnce?: string[];
+  /**
+   * Sunucu şeması henüz yenilenmemişse YOK SAYILABİLEN sütunlar/tablo: senkronun
+   * kalanı durmaz, sütun sunucuya gelince eksik değerler yeniden gönderilir
+   * (bkz. resendFilledColumns). Yeni eklenen her sütun burada başlar.
+   */
+  optionalCols?: string[];
+  optionalTable?: boolean;
 };
 
 // ⭐ SENKRONLANAN AYARLAR (v1.8.0) — beyaz liste, kara liste DEĞİL.
@@ -148,9 +155,10 @@ const TABLES: TableSpec[] = [
     cloudConflict: "user_id,uid",
     cols: [
       "uid", "track_id", "played_at", "ms_played", "hour", "dow",
-      "device_id", "context", "playlist_id", "updated_at",
+      "device_id", "context", "playlist_id", "is_rec", "seed_artist", "updated_at",
     ],
-    fillOnce: ["context", "playlist_id"],
+    fillOnce: ["context", "playlist_id", "is_rec", "seed_artist"],
+    optionalCols: ["is_rec", "seed_artist"],
   },
   {
     // Cihazlar arası "kaldığın yerden devam": her cihaz KENDİ satırını yazar
@@ -204,7 +212,20 @@ const TABLES: TableSpec[] = [
     name: "recommendation_history",
     conflict: "uid",
     cloudConflict: "user_id,uid",
-    cols: ["uid", "track_id", "recommended_at", "device_id", "updated_at"],
+    cols: [
+      "uid", "track_id", "recommended_at", "device_id", "playlist_id",
+      "seed_artist", "updated_at",
+    ],
+    fillOnce: ["playlist_id", "seed_artist"],
+    optionalCols: ["playlist_id", "seed_artist"],
+  },
+  {
+    // Ses dosyasından ölçülen enerji: masaüstü ölçer, telefon buradan okur.
+    name: "track_features",
+    conflict: "track_id",
+    cloudConflict: "user_id,track_id",
+    cols: ["track_id", "rms", "bright", "low_flux", "pulse", "version", "updated_at"],
+    optionalTable: true,
   },
 ];
 
@@ -676,6 +697,56 @@ function isMissingColumn(error: { code?: string; message?: string }): boolean {
   );
 }
 
+/** Sunucuda bulunmadığı görülen isteğe bağlı sütunlar (tablo → sütunlar). */
+const absentCols = new Map<string, Set<string>>();
+const absentKey = (table: string, col: string) => `sync.absent.${table}.${col}`;
+
+function pushCols(spec: TableSpec): string[] {
+  const absent = absentCols.get(spec.name);
+  return absent ? spec.cols.filter((c) => !absent.has(c)) : spec.cols;
+}
+
+/** Hatadaki sütun isteğe bağlıysa "yok" diye işaretler; değilse false. */
+async function dropAbsentColumn(
+  spec: TableSpec,
+  error: { code?: string; message?: string }
+): Promise<boolean> {
+  if (!isMissingColumn(error)) return false;
+  const col = pushCols(spec).find(
+    (c) =>
+      spec.optionalCols?.includes(c) &&
+      new RegExp(`['".]${c}\\b`).test(error.message ?? "")
+  );
+  if (!col) return false;
+  absentCols.set(spec.name, (absentCols.get(spec.name) ?? new Set()).add(col));
+  await setSetting(absentKey(spec.name, col), "1");
+  console.warn(`[sync] ${spec.name}.${col} sunucuda yok; şema yenilenene kadar gönderilmiyor`);
+  return true;
+}
+
+/**
+ * Daha önce "sunucuda yok" denen sütun artık varsa, onsuz gönderilmiş satırlar
+ * yeni damgayla yeniden gönderilir (aynı damgalı satırı sunucu yok sayıyor).
+ */
+async function resendFilledColumns(spec: TableSpec): Promise<void> {
+  const sb = getSupabase();
+  if (!sb || !spec.optionalCols) return;
+  if (deepSyncPending) absentCols.delete(spec.name); // günde bir yeniden bak
+  const settings = await loadSettings();
+  for (const col of spec.optionalCols) {
+    if (settings[absentKey(spec.name, col)] !== "1") continue;
+    if (absentCols.get(spec.name)?.has(col)) continue;
+    const { error } = await sb.from(spec.name).select(col).not(col, "is", null).limit(1);
+    if (error) {
+      if (!(await dropAbsentColumn(spec, error))) throw new Error(`${spec.name} ${col}: ${error.message}`);
+      continue;
+    }
+    const db = await getDb();
+    await db.execute(`UPDATE ${spec.name} SET updated_at = $1 WHERE ${col} IS NOT NULL`, [Date.now()]);
+    await setSetting(absentKey(spec.name, col), "0");
+  }
+}
+
 // ── Kendi yazdığımız satırların yankısı ────────────────────────────────────
 
 // Buluta yazılan her satır Realtime'dan BİZE de döner. Eskiden bu yankı 11
@@ -701,6 +772,7 @@ async function pushTable(spec: TableSpec, userId: string): Promise<number> {
   const sb = getSupabase();
   if (!sb) return 0;
   await fillNewColumns(spec, userId); // push'tan ÖNCE (bkz. TableSpec.fillOnce)
+  await resendFilledColumns(spec);
   const db = await getDb();
   const { lastPushed } = await readWatermarks(spec.name);
   // v1.9.3 öncesi oy yazımı `updated_at` vermiyordu (0) → hiç gönderilmemiş
@@ -727,7 +799,7 @@ async function pushTable(spec: TableSpec, userId: string): Promise<number> {
     : Math.max(0, Math.min(lastPushed, Date.now()) - PUSH_OVERLAP_MS);
 
   const rows = await db.select<Record<string, unknown>[]>(
-    `SELECT ${spec.cols.join(", ")} FROM ${spec.name}
+    `SELECT ${pushCols(spec).join(", ")} FROM ${spec.name}
      WHERE updated_at > $1${spec.pushWhere ? ` AND ${spec.pushWhere}` : ""}
      ORDER BY updated_at ASC`,
     [from]
@@ -737,15 +809,22 @@ async function pushTable(spec: TableSpec, userId: string): Promise<number> {
   // Eski sürümün geleceğe taşıdığı damga da burada düzelir.
   let maxUpdated = Math.min(lastPushed, Date.now());
   for (let i = 0; i < rows.length; i += CHUNK) {
-    const chunk: Record<string, unknown>[] = rows
+    let chunk: Record<string, unknown>[] = rows
       .slice(i, i + CHUNK)
       .map((r) => ({ ...r, user_id: userId }));
     // Yankı cevaptan önce de gelebilir → göndermeden önce not edilir.
     rememberSent(spec, chunk);
-    const { error } = await sb
-      .from(spec.name)
-      .upsert(chunk, { onConflict: spec.cloudConflict });
-    if (error) throw new Error(`${spec.name} push: ${error.message}`);
+    for (;;) {
+      const send = new Set([...pushCols(spec), "user_id"]);
+      chunk = chunk.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => send.has(k))));
+      const { error } = await sb
+        .from(spec.name)
+        .upsert(chunk, { onConflict: spec.cloudConflict });
+      if (!error) break;
+      if (!(await dropAbsentColumn(spec, error))) {
+        throw new Error(`${spec.name} push: ${error.message}`);
+      }
+    }
     // ⛔ Damga ŞİMDİ'yi aşamaz: saati ileri bir cihazdan gelen satır damgayı
     // geleceğe taşırsa bu cihazın yeni yazımları o ana kadar hiç gönderilmezdi.
     const now = Date.now();
@@ -827,12 +906,15 @@ async function runSync(req: SyncRequest): Promise<void> {
     // ediyordu — sonraki push'lar VE BÜTÜN PULL'LAR hiç çalışmıyordu.
     // Gerçekte yaşandı: `now_playing` bulutta olmayınca senkron komple durdu.
     // Artık bir tablo patlasa da diğerleri taşınır; hata toplanıp bildirilir.
-    const guard = async (label: string, fn: () => Promise<number>) => {
+    const guard = async (spec: TableSpec, dir: string, fn: () => Promise<number>) => {
       try {
         return await fn();
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        console.error(`[sync] ${label} başarısız:`, e);
+        // Sunucu şeması eski: bu tablo beklesin, terazisi ilerlemez → tablo
+        // gelince her şey kendiliğinden gönderilir.
+        if (spec.optionalTable && isMissingTable(msg)) return 0;
+        console.error(`[sync] ${spec.name} ${dir} başarısız:`, e);
         errors.push(msg);
         return 0;
       }
@@ -862,13 +944,13 @@ async function runSync(req: SyncRequest): Promise<void> {
 
     const doPush = async () => {
       for (const spec of TABLES) {
-        pushed += await guard(`${spec.name} push`, () => pushTable(spec, uid));
+        pushed += await guard(spec, "push", () => pushTable(spec, uid));
       }
     };
     const doPull = async () => {
       for (const spec of TABLES) {
         if (tables && !tables.has(spec.name)) continue;
-        pulled += await guard(`${spec.name} pull`, () => pullTable(spec, uid));
+        pulled += await guard(spec, "pull", () => pullTable(spec, uid));
       }
     };
 
@@ -1049,6 +1131,9 @@ export async function startSync(): Promise<void> {
     // gelen çok sayıda satır için tek tur çalıştırır.
     channel = sb.channel("resonance-sync");
     for (const spec of TABLES) {
+      // Sunucuda olmayabilecek tablo dinlenmez: tek geçersiz abonelik bütün
+      // kanalı düşürür. Değişiklikleri periyodik tur getirir.
+      if (spec.optionalTable) continue;
       channel = channel.on(
         "postgres_changes",
         {

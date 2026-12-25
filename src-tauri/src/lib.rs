@@ -407,6 +407,37 @@ fn migrations() -> Vec<Migration> {
             CREATE INDEX IF NOT EXISTS idx_hist_played ON play_history(played_at);
             "#,
         },
+        Migration {
+            version: 13,
+            description: "recommendation_source_and_track_features",
+            kind: MigrationKind::Up,
+            // `is_rec`: dinlenen parça ÖNERİ miydi (1) yoksa kullanıcının kendi
+            // seçimi mi (0)? NULL = bu sürümden önceki satır (tasteCore.ts eski
+            // satırı öneri geçmişinden çıkarır). Listede kendi şarkını dinlemek
+            // genel zevke sayılmaz, önerilen şarkıya tepki sayılır.
+            // `track_features`: dosyadan ölçülen enerji özellikleri. SENKRONLANIR,
+            // çünkü telefon sesi ölçemiyor.
+            // `artist_tags` boşaltılır: seçili HER filtre her sanatçıya
+            // yazıldığı için veri işe yaramıyordu; havuzlardan yeniden birikir.
+            sql: r#"
+            ALTER TABLE play_history ADD COLUMN is_rec INTEGER;
+            ALTER TABLE play_history ADD COLUMN seed_artist TEXT;
+            ALTER TABLE recommendation_history ADD COLUMN playlist_id TEXT;
+            ALTER TABLE recommendation_history ADD COLUMN seed_artist TEXT;
+            CREATE TABLE IF NOT EXISTS track_features (
+                track_id   TEXT PRIMARY KEY,
+                rms        REAL NOT NULL,
+                bright     REAL NOT NULL,
+                low_flux   REAL NOT NULL,
+                pulse      REAL NOT NULL,
+                version    INTEGER NOT NULL DEFAULT 1,
+                updated_at INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_features_upd ON track_features(updated_at);
+            CREATE INDEX IF NOT EXISTS idx_pt_track ON playlist_tracks(track_id);
+            DELETE FROM artist_tags;
+            "#,
+        },
     ]
 }
 
