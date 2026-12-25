@@ -35,7 +35,9 @@ otomatik derler — sen sadece bir **etiket (tag)** push edersin.
    cd src-tauri && cargo check    # Cargo.lock'taki resonance sürümünü günceller
    ```
 
-3. Doğrula: `npm run build` (frontend) temiz geçmeli.
+3. Doğrula: `npm run check` (tsc, testler, şema ve SQL denetimi, cargo) ve
+   `npm run build` temiz geçmeli. Aynı denetim her push ve PR'da CI'da da koşar
+   (`.github/workflows/check.yml`).
 
 4. Commit'le, sonra bir **sürüm etiketi** push et:
 
