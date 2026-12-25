@@ -1,7 +1,7 @@
 name: Release
 
 # Bir sürüm etiketi (ör. v0.1.0) push edilince çalışır.
-# macOS .dmg ve Windows .exe üretip taslak bir GitHub Release'e ekler.
+# macOS .dmg ve Windows .exe üretip GitHub Release'e ekler.
 on:
   push:
     tags: ["v*"]
@@ -26,7 +26,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -35,7 +35,7 @@ jobs:
           workspaces: "./src-tauri -> target"
 
       - name: Bağımlılıkları kur
-        run: npm install
+        run: npm ci
 
       # --- yt-dlp + ffmpeg sidecar ikilileri (kurulum gerekmesin diye uygulamaya gömülür) ---
       - name: Sidecar indir (macOS)
