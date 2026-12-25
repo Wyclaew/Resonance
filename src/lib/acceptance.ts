@@ -1,4 +1,5 @@
 import { getDb, isTauri } from "./db";
+import { isStyledIsolated } from "./tasteCore";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ÖNERİ KABUL ORANI — "önerdiklerim tutuyor mu?"
@@ -49,17 +50,18 @@ export async function buildAcceptance(force = false): Promise<void> {
     const since = Date.now() - WINDOW_DAYS * 24 * 3600 * 1000;
 
     // Önerilen her parça için: önerildikten SONRA ne kadar dinlendi?
-    // LEFT JOIN → hiç dinlenmeyenler de gelir (ms_played NULL → oran 0), ki
-    // asıl öğrenmek istediğimiz sinyal zaten bu.
+    // ⛔ İKİ YANLIŞ SAYIM (düzeltildi): filtreyle dinlenen öneriler ve sırada
+    // bekleyip hiç ÇALINMAYAN öneriler "tutmadı" sayılıyordu. Çalınmamış
+    // öneri bir yargı değildir → atlanır; filtreli dinleme sayılır.
     const rows = await db.select<
-      { artist: string; duration_ms: number; ms: number | null }[]
+      { artist: string; duration_ms: number; ms: number | null; style_json: string | null }[]
     >(
       `SELECT t.artist,
               t.duration_ms,
+              (SELECT p.style_json FROM playlists p WHERE p.id = r.playlist_id) AS style_json,
               (SELECT MAX(h.ms_played) FROM play_history h
                 WHERE h.track_id = r.track_id
-                  AND h.played_at >= r.recommended_at
-                  AND COALESCE(h.context, '') <> 'filter') AS ms
+                  AND h.played_at >= r.recommended_at) AS ms
          FROM recommendation_history r
          JOIN tracks t ON t.id = r.track_id
         WHERE r.recommended_at >= $1 AND t.artist <> '' AND t.duration_ms > 0`,
@@ -68,7 +70,10 @@ export async function buildAcceptance(force = false): Promise<void> {
 
     const next = new Map<string, Stat>();
     for (const r of rows) {
-      const ratio = Math.max(0, Math.min(1, (r.ms ?? 0) / r.duration_ms));
+      if (r.ms === null) continue;
+      const ratio = Math.max(0, Math.min(1, r.ms / r.duration_ms));
+      // Tarzlı listede geçmek listeyi anlatır, sanatçıyı değil (tasteCore.ts).
+      if (ratio < 0.4 && isStyledIsolated(r.style_json)) continue;
       const key = r.artist.toLowerCase();
       const s = next.get(key) ?? { shown: 0, score: 0 };
       s.shown += 1;
@@ -201,10 +206,11 @@ export async function acceptanceReport(days = 84): Promise<AcceptanceReport> {
 
     for (const r of recs) {
       // Önerildikten SONRAKİ en uzun dinleme.
-      let best = 0;
+      let best = -1;
       for (const p of byTrack.get(r.track_id) ?? []) {
         if (p.at >= r.recommended_at && p.ms > best) best = p.ms;
       }
+      if (best < 0) continue; // sırası gelmedi: ne tuttu ne tutmadı
       const ok = best / r.duration_ms >= ACCEPT_RATIO;
 
       const wk = Math.floor(r.recommended_at / WEEK) * WEEK;

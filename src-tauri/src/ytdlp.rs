@@ -1733,6 +1733,34 @@ pub fn measure_loudness(cache_dir: &Path, video_id: &str) -> anyhow::Result<(f64
     Ok((lufs, peak))
 }
 
+/// Önbellekteki şarkının 30.–90. saniyesinden enerji özellikleri. Kısa
+/// parçada baştan ölçülür; dosya yoksa ya da ölçülemiyorsa None.
+pub fn measure_features(
+    cache_dir: &Path,
+    video_id: &str,
+) -> anyhow::Result<Option<crate::features::Features>> {
+    let Some(path) = find_cached(cache_dir, video_id) else {
+        return Ok(None);
+    };
+    for start in ["30", "0"] {
+        let mut c = ffmpeg();
+        c.args(["-v", "quiet", "-ss", start, "-t", "60", "-i"])
+            .arg(&path)
+            .args(["-ac", "1", "-ar"])
+            .arg(crate::features::SAMPLE_RATE.to_string())
+            .args(["-f", "s16le", "-"]);
+        let out = output_timeout(c, 60)?;
+        let pcm: Vec<i16> = out
+            .stdout
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        if let Some(f) = crate::features::analyze(&pcm) {
+            return Ok(Some(f));
+        }
+    }
+    Ok(None)
+}
 
 /// En son başarılı indirme yolu (STRATEGIES indeksi). Bkz. ensure_audio.
 static LAST_GOOD_STRATEGY: std::sync::atomic::AtomicUsize =

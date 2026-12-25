@@ -4,6 +4,7 @@ mod commands;
 mod db_guard;
 mod durable;
 mod eq;
+mod features;
 #[cfg(desktop)]
 mod media_controls;
 mod spotify;
@@ -509,6 +510,7 @@ pub fn run() {
             commands::delete_cache_except,
             commands::prune_cache,
             commands::measure_loudness,
+            commands::measure_features,
             commands::prewarm_urls,
             commands::diagnose_download,
             commands::download_health,

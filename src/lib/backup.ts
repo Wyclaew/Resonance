@@ -165,8 +165,9 @@ export async function importBackup(json: string): Promise<ImportResult> {
     if (!h.track_id) continue;
     const r = await db.execute(
       `INSERT INTO play_history
-         (track_id, played_at, ms_played, hour, dow, uid, device_id, context, playlist_id, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         (track_id, played_at, ms_played, hour, dow, uid, device_id, context, playlist_id,
+          is_rec, seed_artist, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
        ON CONFLICT(uid) DO NOTHING`,
       [
         asStr(h.track_id),
@@ -178,6 +179,8 @@ export async function importBackup(json: string): Promise<ImportResult> {
         h.device_id ?? getDeviceId(),
         h.context ?? null,
         h.playlist_id ?? null,
+        h.is_rec ?? null,
+        h.seed_artist ?? null,
         now,
       ]
     );

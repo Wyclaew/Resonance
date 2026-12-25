@@ -37,33 +37,6 @@ export function isSkip(msPlayed: number, durationMs: number): boolean {
   return msPlayed < SKIP_MS || listenRatio(msPlayed, durationMs) < SKIP_RATIO;
 }
 
-export interface ArtistHabit {
-  plays: number;
-  completes: number;
-  /** Son 3 günde kaç kez çalındı (bıkkınlık için). */
-  recent: number;
-}
-
-/**
- * TAMAMLAMA ORANI: "seviyorum" başka, "çıkınca sonuna kadar dinliyorum" başka.
- * Beta yumuşatma (önsel 2/4): 1 dinlemeyle uç değere gitmesin. 0.6..1.4.
- */
-export function completionBoost(h: ArtistHabit | undefined): number {
-  if (!h || h.plays < 3) return 1;
-  const rate = (h.completes + 2) / (h.plays + 4);
-  return 0.6 + 0.8 * Math.min(1, Math.max(0, rate));
-}
-
-/**
- * BIKKINLIK: son 3 günde çok çalınan sanatçı bir süre tohum olmasın. Yakınlık
- * tam da o sırada en yüksek olduğu için model kendi kendine aynı sanatçıya
- * kilitleniyordu. 6 dinlemeye kadar etkisiz, taban 0.4.
- */
-export function fatigueFactor(h: ArtistHabit | undefined): number {
-  const n = h?.recent ?? 0;
-  return n <= 6 ? 1 : Math.max(0.4, 1 - (n - 6) * 0.06);
-}
-
 /**
  * ⭐ SANATÇI ANAHTARI (v1.9.9): `tracks.artist` YouTube KANAL adıdır ve aynı
  * sanatçı birden çok yazımla geliyor (kullanıcı verisinden: "ImagineDragons" /

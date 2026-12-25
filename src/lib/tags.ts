@@ -50,7 +50,11 @@ export async function loadTags(force = false): Promise<void> {
   }
 }
 
-/** Tür havuzunda görülen sanatçıları filtre kimlikleriyle etiketle. */
+/**
+ * Tür havuzunda görülen sanatçıları etiketle. `filterIds` yalnız BU havuzun
+ * sorgusunu üreten filtrelerdir: eskiden seçili hepsi yazılıyordu ve 355
+ * sanatçının tamamı aynı 9 etiketi taşıyordu.
+ */
 export async function noteGenrePool(
   filterIds: string[],
   results: Track[]

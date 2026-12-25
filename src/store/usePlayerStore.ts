@@ -18,6 +18,7 @@ import {
 } from "../lib/recommender";
 import { recordPlay } from "../lib/history";
 import { recommendFor } from "../lib/playlistRadio";
+import { passesStyle } from "../lib/styleGate";
 import {
   getPlaylistStyle,
   invalidatePlaylistTaste,
@@ -139,6 +140,7 @@ const repeatOrder: RepeatMode[] = ["off", "all", "one"];
 // Keşif modu: playlist'e bağlı olmayan, tamamen öğrenen algoritmanın önerileriyle
 // ilerleyen radyo. Bu özel kimlik radioPlaylistId olarak kullanılır.
 export const DISCOVERY_ID = "__discovery__";
+const WEEKLY_ID = "smart:discoverWeek";
 
 function toQueueItem(t: Track, playlistId?: string): QueueItem {
   return { ...t, uid: crypto.randomUUID(), playlistId };
@@ -234,11 +236,9 @@ async function fetchAndInterleave(
     });
     // Önerileri konumlarından bağımsız hemen prefetch et (sıra gelince hazır olsun).
     if (isTauri() && s.prefetchEnabled) {
-      for (const r of recs) {
-        invoke("prefetch_audio", {
-          sourceId: r.sourceId,
-          cookiesBrowser: s.cookiesBrowser,
-        }).catch(() => {});
+      const ids = new Set(recs.map((r) => r.id));
+      for (const item of usePlayerStore.getState().queue) {
+        if (item.isRecommendation && ids.has(item.id)) void prepareItem(item);
       }
     }
   } catch (e) {
@@ -687,7 +687,6 @@ function prefetchNext() {
   if (!isTauri()) return;
   if (!useSettingsStore.getState().prefetchEnabled) return;
   const { queue, queueIndex } = usePlayerStore.getState();
-  const cookiesBrowser = useSettingsStore.getState().cookiesBrowser;
   prewarmQueueUrls();
 
   // ⭐ AKILLI TAMPON (v1.8.2): sabit sayı yerine AĞA GÖRE.
@@ -710,20 +709,46 @@ function prefetchNext() {
     const item = queue[queueIndex + i];
     if (!item) break;
     if (item.source === "local") continue;
-    invoke("prefetch_audio", {
-      sourceId: item.sourceId,
-      cookiesBrowser,
-    })
-      .then(() => {
-        // Sıradaki birkaç parça ÇALMADAN ölçülsün: kazanç başlarken hazır olur.
-        if (i <= MEASURE_AHEAD && useSettingsStore.getState().normalizeVolume) {
-          return premeasure(item.id, item.sourceId);
-        }
-      })
-      .catch(() => {});
+    void prepareItem(item).then((kept) => {
+      // Sıradaki birkaç parça ÇALMADAN ölçülsün: kazanç başlarken hazır olur.
+      if (kept && i <= MEASURE_AHEAD && useSettingsStore.getState().normalizeVolume) {
+        void premeasure(item.id, item.sourceId);
+      }
+    });
   }
 }
 const MEASURE_AHEAD = 2;
+
+/**
+ * Sıradaki parçayı indirir; tarzlı listenin ÖNERİSİYSE sesinden denetler ve
+ * tarza uymuyorsa çalmadan sıradan çıkarır (lib/styleGate.ts). Elle eklenene,
+ * listenin kendi şarkısına ve çalan parçaya dokunulmaz.
+ * @returns parça sırada kaldı mı
+ */
+async function prepareItem(item: QueueItem): Promise<boolean> {
+  try {
+    await invoke("prefetch_audio", {
+      sourceId: item.sourceId,
+      cookiesBrowser: useSettingsStore.getState().cookiesBrowser,
+    });
+  } catch {
+    return true; // indirilemedi: çalma yolu kendi çözümünü arar
+  }
+  if (!item.isRecommendation || item.userQueued) return true;
+  if (await passesStyle(item.playlistId, item)) return true;
+  let removed = false;
+  usePlayerStore.setState((s) => {
+    const at = s.queue.findIndex((q) => q.uid === item.uid);
+    if (at <= s.queueIndex) return {}; // çalıyor, çaldı ya da artık yok
+    removed = true;
+    return { queue: s.queue.filter((q) => q.uid !== item.uid) };
+  });
+  if (!removed) return true;
+  console.info("[resonance] öneri listenin tarzına uymadı, çalmadan atlandı");
+  prefetchNext(); // boşalan yere kayan parça da hazırlansın
+  topUpQueue();
+  return false;
+}
 
 
 // ⭐ YANLIŞ TUŞ / GEZİNME GÜRÜLTÜSÜ FİLTRESİ
@@ -757,23 +782,28 @@ function recordOutgoing(s: PlayerState, reason: ExitReason) {
   if (navigating && short) return; // sinyal yazma — yanlış tuş sayılır
 
   // Filtreli Keşfet dinlemesi işaretlenir: genel zevk profiline tam
-  // ağırlıkla girmesin (v1.9.7, bkz. recommender.ts FILTERED_PLAY_WEIGHT).
+  // ağırlıkla girmesin (v1.9.7, bkz. tasteCore.ts playWeight).
   const filtered =
     s.radioActive &&
     s.radioPlaylistId === DISCOVERY_ID &&
     s.discoveryFilters.length > 0;
   // ⭐ LİSTE PROFİLİ: dinleme hangi listede olduysa o listeye yazılır (liste
-  // kendi zevkini buradan türetir). `isolate` açıksa (varsayılan) genel zevke
-  // de filtreli dinleme gibi yalnız %20 işler — mobille aynı kural.
+  // kendi zevkini buradan türetir). Genel zevke: kendi şarkın hiç, öneriye
+  // tepkin sayılır; öneri mi olduğu da bu yüzden yazılır.
   const listId = isRealPlaylist(s.current.playlistId)
     ? s.current.playlistId
     : null;
   const isolated = !!listId && getPlaylistStyle(listId).isolate;
+  // Haftalık Keşif de öneridir: liste gibi çalınır ama şarkıları motor seçti.
+  const isRec = !!s.current.isRecommendation || s.current.playlistId === WEEKLY_ID;
+  const otherList =
+    !isRec && !!s.current.playlistId && s.current.playlistId !== DISCOVERY_ID;
   recordPlay(
     s.current,
     s.positionMs,
-    filtered || isolated ? "filter" : null,
-    listId
+    filtered || isolated ? "filter" : otherList ? "list" : null,
+    listId,
+    { isRec, seedArtist: s.current.seedArtist }
   );
   if (listId) invalidatePlaylistTaste(listId);
 
@@ -1291,7 +1321,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         });
       } else {
         // Prewarm kayıt yapmamıştı — kullanıldığı için şimdi kaydet.
-        await recordRecommended(recs.map((r) => r.id));
+        await recordRecommended(recs);
       }
       if (recs.length === 0) {
         useToastStore
@@ -1371,18 +1401,25 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const artist = item.seedArtist || item.artist;
     if (!artist || get().discovering) return;
     const s = useSettingsStore.getState();
+    // Liste çalıyorsa öneriler LİSTENİN tarzında kalır (lib/playlistRadio.ts);
+    // eskiden burada genel motora düşülüyor ve tarz kayboluyordu.
+    const listId = [get().radioPlaylistId, item.playlistId].find(isRealPlaylist);
+    const targetId = listId ?? DISCOVERY_ID;
     set({ discovering: true });
     try {
       await setArtistPref(artist, PREF_MORE);
-      noteListen(item.seedArtist, 1); // "sonuna kadar dinlendi" kadar güçlü
-      set({ lockedSeedArtist: artist });
+      if (!listId) {
+        noteListen(item.seedArtist, 1); // "sonuna kadar dinlendi" kadar güçlü
+        set({ lockedSeedArtist: artist });
+      }
 
       const st = get();
       const keep = st.queue.slice(0, st.queueIndex + 1);
-      const recs = await getRecommendations({
-        playlistId: st.radioPlaylistId ?? DISCOVERY_ID,
-        filters: st.discoveryFilters,
-        lockedSeedArtist: artist,
+      const recs = await recommendFor({
+        playlistId: targetId,
+        filters: listId ? undefined : st.discoveryFilters,
+        lockedSeedArtist: listId ? undefined : artist,
+        seedTrack: { sourceId: item.sourceId, artist: item.artist },
         excludeIds: new Set<string>([
           ...st.skippedRecIds,
           ...recommendedThisSession,
@@ -1400,12 +1437,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
       rememberRecs(recs);
       const items = spreadByArtist(recs).map((r) =>
-        toRecItem(r, st.radioPlaylistId ?? DISCOVERY_ID)
+        toRecItem(r, targetId)
       );
       set({
         queue: [...keep, ...pendingUserQueued(), ...items],
         // queueIndex DEĞİŞMEZ: çalan şarkı yerinde kalır.
-        discoverySeedArtists: [artist],
+        radioActive: true,
+        radioPlaylistId: targetId,
+        ...(listId ? {} : { discoverySeedArtists: [artist] }),
       });
       useToastStore
         .getState()

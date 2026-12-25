@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Track } from "../types";
 import { isBlocked, loadBlockedArtists } from "./blocked";
 import { getDb } from "./db";
-import { queriesFor } from "./filters";
+import { filterQueries } from "./filters";
 import {
   artistScore,
   buildPlaylistTaste,
@@ -23,6 +23,8 @@ import {
   type Recommendation,
   type RecommendOpts,
 } from "./recommender";
+import { dropKnownMisfits } from "./styleGate";
+import { noteGenrePool } from "./tags";
 
 /**
  * ⭐ LİSTEYE ÖZEL ÖNERİ — mobildeki `playlistRadio.ts`'in masaüstü karşılığı.
@@ -38,6 +40,8 @@ import {
  *     içinde tekrar) — Keşfet'te kuyruğu kişisel radyoya bırakan hatanın dersi.
  *  3. Radyo zamanla kayar → havuzun kendisi de iki kaynak olarak döner, ayrıca
  *     listede sonuna kadar dinlenen sanatçılar yeni tohum olur (profil güçlenir).
+ *  4. Tarza uymayan şarkı sesinden yakalanır (lib/styleGate.ts): bilinenler burada,
+ *     yeni inenler çalmadan önce oynatıcıda elenir.
  */
 const SEEDS = 4;
 const PER_RADIO = 40;
@@ -78,7 +82,7 @@ export async function recommendFor(
   try {
     const recs = await playlistRecommendations(opts);
     if (recs.length > 0) {
-      if (opts.record !== false) await recordRecommended(recs.map((r) => r.id));
+      if (opts.record !== false) await recordRecommended(recs, opts.playlistId);
       return recs;
     }
   } catch (e) {
@@ -100,16 +104,22 @@ function weightedOrder<T>(items: T[], weight: (x: T) => number): T[] {
 /** Listenin tarz havuzu: serbest tarzlar + filtre sorguları. */
 async function stylePool(style: PlaylistStyle): Promise<Track[]> {
   const queries = [
-    ...style.styles.map((s) => s.trim()).filter(Boolean),
-    ...queriesFor(style.filters),
+    ...style.styles
+      .map((s) => ({ query: s.trim(), ids: [] as string[] }))
+      .filter((q) => q.query),
+    ...filterQueries(style.filters, true),
   ].slice(0, MAX_STYLE_QUERIES);
   const waves = await Promise.all(
-    queries.map((query) =>
-      invoke<Track[]>("music_genre_pool", { query, limit: 60 }).catch((e) => {
+    queries.map(async ({ query, ids }) => {
+      try {
+        const pool = await invoke<Track[]>("music_genre_pool", { query, limit: 60 });
+        void noteGenrePool(ids, pool);
+        return pool;
+      } catch (e) {
         console.error("[resonance] tarz havuzu alınamadı:", query, e);
         return [] as Track[];
-      })
-    )
+      }
+    })
   );
   const seen = new Set<string>();
   return waves.flat().filter((t) => {
@@ -185,12 +195,16 @@ async function playlistRecommendations(
     return true;
   };
 
+  const asked = opts.seedTrack;
+  if (asked) pushSeed(asked.sourceId, asked.artist);
+
   let pool: Track[] = [];
   if (styled) {
     pool = (await stylePool(style)).filter((t) => isLikelySong(t));
+    pool = await dropKnownMisfits(playlistId, pool);
     const poolArtists = new Set(pool.map((t) => t.artist.toLowerCase()));
     for (const t of shuffleArray(pool)) {
-      if (seeds.length >= STYLE_POOL_SEEDS) break;
+      if (seeds.length >= STYLE_POOL_SEEDS + (asked ? 1 : 0)) break;
       pushSeed(t.sourceId, t.artist);
     }
     let mine = 0;
@@ -231,12 +245,14 @@ async function playlistRecommendations(
   const since = Date.now() - REPEAT_BLOCK_DAYS * 24 * 3600 * 1000;
   const recentRows = await db.select<{ track_id: string }[]>(
     `SELECT DISTINCT track_id FROM recommendation_history
-     WHERE recommended_at > $1 AND deleted = 0`,
+     WHERE recommended_at > $1`,
     [since]
   );
   const recent = new Set(recentRows.map((r) => r.track_id));
 
-  const radios = await fetchRadios(seeds);
+  const radios = await Promise.all(
+    (await fetchRadios(seeds)).map((tracks) => dropKnownMisfits(playlistId, tracks))
+  );
   const fit = (t: Track) =>
     candidateFit(taste, {
       title: t.title,

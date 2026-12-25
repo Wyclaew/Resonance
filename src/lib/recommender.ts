@@ -7,21 +7,25 @@ import { t, dayNameOf, type Lang } from "./i18n";
 import { getDeviceId, newUid } from "./device";
 import { notifyLocalChange } from "./sync/engine";
 import { isProbeCandidate, moodMultiplier } from "./mood";
-import { queriesFor } from "./filters";
+import { filterQueries } from "./filters";
 import { buildTasteProfile, tasteBoost } from "./taste";
 import { acceptanceBoost, buildAcceptance } from "./acceptance";
 import { isBlocked, loadBlockedArtists } from "./blocked";
 import { loadArtistPrefs, prefWeight } from "./prefs";
 import { loadGraph, neighborSeeds, noteRadioResults } from "./graph";
 import { noteGenrePool } from "./tags";
+import { artistKey, currentTasteEpoch, isComplete } from "./tasteParams";
 import {
-  artistKey,
-  completionBoost,
-  currentTasteEpoch,
-  fatigueFactor,
-  isComplete,
-  type ArtistHabit,
-} from "./tasteParams";
+  artistRank,
+  EVIDENCE_HALF_LIFE_DAYS,
+  FILTERED_DISCOVERY_WEIGHT,
+  isStyledIsolated,
+  listenSignal,
+  PLAY_ROWS_SQL,
+  playWeight,
+  type ArtistEvidence,
+  type PlayRow,
+} from "./tasteCore";
 
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -298,20 +302,25 @@ export interface RecommendOpts {
   filters?: string[];
   /** Tarz kilidi: bu sanatçının tohum olma ağırlığı çok yükseltilir. */
   lockedSeedArtist?: string;
+  /** "Böyle devam et": bu parçanın radyosu mutlaka açılır (liste radyosu). */
+  seedTrack?: { sourceId: string; artist: string };
 }
 
 // Önerilen parçaları kalıcı geçmişe yaz (45 gün tekrar önlenir).
-export async function recordRecommended(trackIds: string[]): Promise<void> {
-  if (!isTauri() || trackIds.length === 0) return;
+export async function recordRecommended(
+  recs: { id: string; seedArtist?: string }[],
+  playlistId: string | null = null
+): Promise<void> {
+  if (!isTauri() || recs.length === 0) return;
   try {
     const db = await getDb();
     const now = Date.now();
-    for (const id of trackIds) {
+    for (const r of recs) {
       await db.execute(
         `INSERT INTO recommendation_history
-           (track_id, recommended_at, uid, device_id, updated_at)
-         VALUES ($1, $2, $3, $4, $2)`,
-        [id, now, newUid(), getDeviceId()]
+           (track_id, recommended_at, uid, device_id, playlist_id, seed_artist, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $2)`,
+        [r.id, now, newUid(), getDeviceId(), playlistId, r.seedArtist || null]
       );
     }
     notifyLocalChange();
@@ -326,15 +335,12 @@ export async function getRecommendations(
 ): Promise<Recommendation[]> {
   const recs = await computeRecommendations(opts);
   if (recs.length > 0 && opts.record !== false) {
-    await recordRecommended(recs.map((r) => r.id));
+    await recordRecommended(recs);
   }
   return recs;
 }
 
 /** Kalıcı öğrenme sinyalleri — tek geçişte kurulur. */
-/** Filtreli Keşfet dinlemesinin sanatçı yakınlığına katkısı (tam = 1). */
-const FILTERED_PLAY_WEIGHT = 0.2;
-
 export interface Signals {
   /** "KİMİ seviyorum" → hangi radyoları açacağımızı seçer. */
   artistAffinity: Map<string, number>;
@@ -342,8 +348,10 @@ export interface Signals {
   trackKarma: Map<string, number>;
   /** Parçanın ŞU ANKİ gün/saate en iyi uyumu (0..1). */
   trackContext: Map<string, number>;
-  /** Sanatçı başına dinleme alışkanlığı (tamamlama oranı + bıkkınlık). */
-  artistHabit: Map<string, ArtistHabit>;
+  /** Sanatçı başına kanıt: tamamlama oranı ve bıkkınlık (tasteCore.ts). */
+  artistEvidence: Map<string, ArtistEvidence>;
+  /** Genel tamamlama oranı: az verili sanatçının önseli. */
+  completionRate: number;
 }
 
 /**
@@ -404,6 +412,8 @@ async function refreshArtistReps(db: Awaited<ReturnType<typeof getDb>>): Promise
   }
 }
 
+const FATIGUE_WINDOW_MS = 3 * DAY_MS;
+
 async function buildSignalsUncached(
   halfLifeDays: number,
   curHour: number,
@@ -414,7 +424,8 @@ async function buildSignalsUncached(
       artistAffinity: new Map(),
       trackKarma: new Map(),
       trackContext: new Map(),
-      artistHabit: new Map(),
+      artistEvidence: new Map(),
+      completionRate: 0.5,
     };
   }
   const db = await getDb();
@@ -479,12 +490,9 @@ async function buildSignalsUncached(
       // ⭐ TARZ ATANMIŞ + YALITILMIŞ liste ("spor listem: phonk") genel zevki
       // tam ağırlıkla beslemesin — kullanıcı: "spor listemde metal var diye
       // genel zevkim bozulmasın". Tarzsız listeler senin zevkindir, tam sayılır.
-      const style = p.style_json ? parseStyleLoose(p.style_json) : null;
-      const isolatedStyled =
-        !!style && style.isolate && (style.filters.length > 0 || style.styles.length > 0);
       const w =
         PLAYLIST_SIGNAL *
-        (isolatedStyled ? FILTERED_PLAY_WEIGHT : 1) *
+        (isStyledIsolated(p.style_json) ? FILTERED_DISCOVERY_WEIGHT : 1) *
         decayWeight(now - p.added_at, opts.halfLifeDays * 4);
       artistAffinity.set(rep(p.artist), (artistAffinity.get(rep(p.artist)) ?? 0) + w);
     }
@@ -495,27 +503,18 @@ async function buildSignalsUncached(
   // Dinleme davranışı sinyali: oy vermesen bile TAMAMLADIĞIN şarkılar beğeni,
   // ERKEN ATLADIKLARIN olumsuz sayılır. Bu, zevkini oy vermeden de öğrenir →
   // "seveceğin şarkıları" daha isabetli bulur.
+  const artistEvidence = new Map<string, ArtistEvidence>();
+  let completionRate = 0.5;
   try {
-    const plays = await db.select<
-      {
-        track_id: string;
-        ms_played: number;
-        played_at: number;
-        hour: number;
-        dow: number;
-        artist: string;
-        duration_ms: number;
-        context: string | null;
-      }[]
-    >(
-      `SELECT h.track_id, h.ms_played, h.played_at, h.hour, h.dow,
-              t.artist, t.duration_ms, h.context
-       FROM play_history h JOIN tracks t ON t.id = h.track_id
-       WHERE h.played_at > $1`,
-      // 8 yarı ömürden eski dinleme ağırlığın %0.4'ünden azını taşır: taramaya
-      // gerek yok (idx_hist_played kullanır; yıllar içinde tablo büyüdükçe önemli).
-      [now - 8 * opts.halfLifeDays * DAY_MS]
-    );
+    // 8 yarı ömürden eski dinleme ağırlığın %0.4'ünden azını taşır: taramaya
+    // gerek yok (idx_hist_played kullanır; yıllar içinde tablo büyüdükçe önemli).
+    const plays = await db.select<PlayRow[]>(`${PLAY_ROWS_SQL} AND h.played_at > $1`, [
+      now - 8 * Math.max(opts.halfLifeDays, EVIDENCE_HALF_LIFE_DAYS) * DAY_MS,
+    ]);
+    if (plays.length > 0) {
+      const done = plays.filter((p) => isComplete(p.ms_played, p.duration_ms)).length;
+      completionRate = (done + 1) / (plays.length + 2);
+    }
     // ⭐ TEKRAR DİNLEME (v1.8.0) — model bunu HİÇ GÖRMÜYORDU.
     // Her dinleme ayrı satır olarak aynı +0.4'ü veriyordu; yani "bu şarkıyı
     // bugün üç kez üst üste dinledim" ile "üç ayrı gün birer kez dinledim"
@@ -528,68 +527,42 @@ async function buildSignalsUncached(
     >();
 
     for (const p of plays) {
-      const ratio =
-        p.duration_ms > 0 ? Math.min(1, p.ms_played / p.duration_ms) : 0;
-      // ⭐ FİLTRELİ DİNLEME (v1.9.7): Keşfet'te "Türkçe" filtresiyle bir gün
-      // boyunca dinlemek, "Türkçe seviyorum" demek DEĞİL — o şarkıları sen
-      // değil FİLTRE seçti. Eskiden tam ağırlıkla sayılıyordu ve kullanıcının
-      // dediği oldu: sonraki filtresiz Keşfet'ler hep Türkçe öneriyordu
-      // (yakınlık + favori dönüşü + tekrar bonusu, üçü birden). Artık
-      // sanatçı yakınlığına %20 ile girer; PARÇA karmasına, tekrar bonusuna
-      // ve favori dönüşüne HİÇ girmez. Açık oy (beğen/beğenme) yine tam sayılır.
-      if (p.context === "filter") {
-        const s =
-          p.ms_played < 5000 ? -0.35 : ratio < 0.15 ? -0.25 : ratio > 0.7 ? 0.4 : ratio > 0.4 ? 0.15 : 0;
-        if (s !== 0) {
-          const w =
-            FILTERED_PLAY_WEIGHT *
-            s *
-            decayWeight(now - p.played_at, opts.halfLifeDays) *
-            contextWeight(p.hour, p.dow, curHour, curDow);
-          artistAffinity.set(rep(p.artist), (artistAffinity.get(rep(p.artist)) ?? 0) + w);
-        }
-        continue;
-      }
-      if (ratio > 0.7) {
-        const day = Math.floor(p.played_at / DAY_MS);
-        const perDay = repeats.get(p.track_id) ?? new Map();
-        const info = perDay.get(day) ?? {
-          count: 0,
-          lastAt: 0,
-          artist: p.artist,
-        };
-        info.count += 1;
-        info.lastAt = Math.max(info.lastAt, p.played_at);
-        perDay.set(day, info);
-        repeats.set(p.track_id, perDay);
-      }
-      // Kademeli sinyal (kaba "beğendi/atladı"dan daha ince):
-      //  • < 5 sn çalındı → çok hızlı geçildi, güçlü olumsuz (−0.35)
-      //  • oran < %15 → atlama, olumsuz (−0.25)
-      //  • oran > %70 → neredeyse tamamlandı, güçlü beğeni (+0.4)
-      //  • oran > %40 → yarıdan fazla dinlendi, hafif beğeni (+0.15)
-      //  • diğerleri → nötr (0)
-      const signal =
-        p.ms_played < 5000
-          ? -0.35
-          : ratio < 0.15
-          ? -0.25
-          : ratio > 0.7
-          ? 0.4
-          : ratio > 0.4
-          ? 0.15
-          : 0;
-      if (signal === 0) continue;
+      const artist = rep(p.artist);
+      const complete = isComplete(p.ms_played, p.duration_ms);
+      const ev = artistEvidence.get(artist) ?? { plays: 0, completes: 0, recent: 0 };
+      artistEvidence.set(artist, ev);
+      // Bıkkınlık: nereden çaldığı fark etmez, son 3 günde duyuldu mu?
+      if (now - p.played_at < FATIGUE_WINDOW_MS) ev.recent += 1;
+
+      // ⭐ HANGİ DİNLEME SAYILIR: kural tek yerde, `playWeight` (tasteCore.ts).
+      const share = playWeight(p);
+      if (share === 0) continue;
+      const evidence = share * decayWeight(now - p.played_at, EVIDENCE_HALF_LIFE_DAYS);
+      ev.plays += evidence;
+      if (complete) ev.completes += evidence;
+
+      const signal = listenSignal(p.ms_played, p.duration_ms);
       const w =
+        share *
         signal *
         decayWeight(now - p.played_at, opts.halfLifeDays) *
         contextWeight(p.hour, p.dow, curHour, curDow);
-      artistAffinity.set(rep(p.artist), (artistAffinity.get(rep(p.artist)) ?? 0) + w);
-      trackKarma.set(p.track_id, (trackKarma.get(p.track_id) ?? 0) + w);
+      if (w !== 0) artistAffinity.set(artist, (artistAffinity.get(artist) ?? 0) + w);
+      // ⛔ Kısmi sayılan dinleme (filtre, tarzlı liste) PARÇA karmasına, tekrar
+      // bonusuna ve favori dönüşüne girmez: o şarkıyı sen değil filtre seçti.
+      if (share < 1) continue;
+
+      if (w !== 0) trackKarma.set(p.track_id, (trackKarma.get(p.track_id) ?? 0) + w);
+      if (!complete) continue;
       // Yalnız GERÇEKTEN dinlenmişler favori dönüşüne aday olabilir (atlananlar değil).
-      if (ratio > 0.7) {
-        bumpContext(p.track_id, contextMatch(p.hour, p.dow, curHour, curDow));
-      }
+      bumpContext(p.track_id, contextMatch(p.hour, p.dow, curHour, curDow));
+      const day = Math.floor(p.played_at / DAY_MS);
+      const perDay = repeats.get(p.track_id) ?? new Map();
+      const info = perDay.get(day) ?? { count: 0, lastAt: 0, artist: p.artist };
+      info.count += 1;
+      info.lastAt = Math.max(info.lastAt, p.played_at);
+      perDay.set(day, info);
+      repeats.set(p.track_id, perDay);
     }
 
     // Tekrarları puana çevir. İlk tam dinleme yukarıda zaten sayıldı; buradaki
@@ -635,65 +608,16 @@ async function buildSignalsUncached(
     artistAffinity,
     trackKarma,
     trackContext,
-    artistHabit: await buildArtistHabits(db, now),
+    artistEvidence,
+    completionRate,
   };
 }
 
-/** Liste tarz JSON'unu bağımlılıksız okur (playlistProfile ile aynı biçim). */
-function parseStyleLoose(raw: string): {
-  filters: string[];
-  styles: string[];
-  isolate: boolean;
-} | null {
-  try {
-    const p = JSON.parse(raw) as {
-      filters?: unknown;
-      styles?: unknown;
-      isolate?: unknown;
-    };
-    return {
-      filters: Array.isArray(p.filters) ? (p.filters as string[]) : [],
-      styles: Array.isArray(p.styles) ? (p.styles as string[]) : [],
-      isolate: p.isolate !== false,
-    };
-  } catch {
-    return null;
-  }
-}
-
 /**
- * ⭐ ALIŞKANLIK (v1.9.9): yakınlık "ne kadar seviyorum"u söyler, bu ise
- * "çıkınca gerçekten dinliyor muyum" ve "son günlerde ondan bıktım mı"yı.
- * Son 90 gün; filtreli/yalıtılmış dinlemeler hariç (onları sen seçmedin).
+ * Sıralama farkının örneklemeye ne kadar yansıdığı. Yüksek değer hep aynı
+ * sanatçıları getirir; bkz. scripts/taste/README.md "çeşitlilik".
  */
-async function buildArtistHabits(
-  db: Awaited<ReturnType<typeof getDb>>,
-  now: number
-): Promise<Map<string, ArtistHabit>> {
-  const habits = new Map<string, ArtistHabit>();
-  const HABIT_WINDOW_MS = 90 * DAY_MS;
-  const FATIGUE_WINDOW_MS = 3 * DAY_MS;
-  try {
-    const rows = await db.select<
-      { artist: string; ms_played: number; duration_ms: number; played_at: number }[]
-    >(
-      `SELECT t.artist, h.ms_played, t.duration_ms, h.played_at
-       FROM play_history h JOIN tracks t ON t.id = h.track_id
-       WHERE h.played_at > $1 AND COALESCE(h.context, '') <> 'filter'`,
-      [now - HABIT_WINDOW_MS]
-    );
-    for (const r of rows) {
-      const h = habits.get(rep(r.artist)) ?? { plays: 0, completes: 0, recent: 0 };
-      h.plays += 1;
-      if (isComplete(r.ms_played, r.duration_ms)) h.completes += 1;
-      if (now - r.played_at < FATIGUE_WINDOW_MS) h.recent += 1;
-      habits.set(rep(r.artist), h);
-    }
-  } catch {
-    /* yoksay */
-  }
-  return habits;
-}
+const RANK_SHARPNESS = 2;
 
 async function computeRecommendations(
   opts: RecommendOpts
@@ -713,11 +637,22 @@ async function computeRecommendations(
     loadArtistPrefs(),
     loadGraph(),
   ]);
-  const { artistAffinity, trackKarma, trackContext, artistHabit } = await buildSignals(
-    opts.halfLifeDays,
-    curHour,
-    curDow
-  );
+  const { artistAffinity, trackKarma, trackContext, artistEvidence, completionRate } =
+    await buildSignals(opts.halfLifeDays, curHour, curDow);
+  // "Önerince tutar mı?" → örnekleme ağırlığı (tasteCore.ts `artistRank`).
+  const rankWeight = (artist: string, strength = 1): number => {
+    const a = rep(artist);
+    return Math.exp(
+      RANK_SHARPNESS *
+        strength *
+        artistRank(
+          artistEvidence.get(a),
+          artistAffinity.get(a) ?? 0,
+          acceptanceBoost(artist),
+          completionRate
+        )
+    );
+  };
 
   const recs: Recommendation[] = [];
   // SERT dışlama: bu oturumda/kuyrukta zaten var → asla tekrar.
@@ -922,25 +857,16 @@ async function computeRecommendations(
         .slice(0, n)
         .map((x) => x.t);
 
-    // ⭐ Üç katman çarpılır:
-    //   score           → KALICI zevk (oy + dinleme + playlist üyeliği)
+    // ⭐ Katmanlar çarpılır:
+    //   rankWeight      → ÖNERİNCE TUTUYOR MU: tamamlama oranı, yakınlık,
+    //                     bıkkınlık ve kabul oranı tek modelde (tasteCore.ts)
     //   moodMultiplier  → BU OTURUMDAKİ mod (lib/mood.ts)
     //   tasteBoost      → BU SAAT/GÜN bağlamı, güvene göre (lib/taste.ts)
-    //   acceptanceBoost → ÖNERİNCE TUTUYOR MU (lib/acceptance.ts) — listende
-    //                     olup da radyodan gelince hep geçtiğin sanatçıyı
-    //                     geriletir; diğer üç katmanın göremediği tek şey bu.
-    //   prefWeight      → KULLANICININ ELLE KARARI (lib/prefs.ts). Diğer dördü
+    //   prefWeight      → KULLANICININ ELLE KARARI (lib/prefs.ts). Diğerleri
     //                     davranıştan çıkarım yapar; bu, doğrudan söylenmiş
     //                     olandır → en son çarpan, hepsini ezebilir.
     const seedWeight = (a: string) => {
-      const habit = artistHabit.get(rep(a));
-      const base =
-        moodMultiplier(a) *
-        tasteBoost(a) *
-        acceptanceBoost(a) *
-        prefWeight(a) *
-        completionBoost(habit) *
-        fatigueFactor(habit);
+      const base = rankWeight(a) * moodMultiplier(a) * tasteBoost(a) * prefWeight(a);
       // Tarz kilidi: kilitli sanatçı neredeyse kesin seçilsin (×8), ama diğer
       // katmanlar tamamen susturulmasın — çeşitlilik bir miktar kalsın.
       return opts.lockedSeedArtist &&
@@ -949,7 +875,7 @@ async function computeRecommendations(
         : base;
     };
 
-    const moodSeeds = sampleWeighted(pool, 12, (x) => x.score * seedWeight(x.t.artist));
+    const moodSeeds = sampleWeighted(pool, 12, (x) => seedWeight(x.t.artist));
 
     // Zaten sevilen sanatçılar — yeni sanatçı keşiflerini işaretlemek için.
     const knownArtists = new Set(
@@ -997,7 +923,7 @@ async function computeRecommendations(
       if (personalSeeds > 0) {
         const poolArtists = new Set(genrePool.map((t) => effectiveArtist(t).toLowerCase()));
         const mineInGenre = pool.filter((x) => poolArtists.has(x.t.artist.toLowerCase()));
-        for (const t of sampleWeighted(mineInGenre, personalSeeds, (x) => x.score * seedWeight(x.t.artist))) {
+        for (const t of sampleWeighted(mineInGenre, personalSeeds, (x) => seedWeight(x.t.artist))) {
           pushSeed({ sourceId: t.source_id, artist: t.artist });
         }
       }
@@ -1087,7 +1013,7 @@ async function computeRecommendations(
                     r,
                     key:
                       -Math.log(Math.random() || 1e-9) /
-                      (1 + affinityScale * Math.max(0, artistAffinity.get(rep(r.artist)) ?? 0)),
+                      rankWeight(effectiveArtist(r), affinityScale),
                   }))
                   .sort((a, b) => a.key - b.key)
                   .map((x) => x.r);
@@ -1224,16 +1150,21 @@ async function computeRecommendations(
  */
 async function genrePoolFor(filterIds: string[]): Promise<Track[]> {
   // Seçilen HER tür temsil edilsin (queriesFor tür başına 1 sorgu üretir).
-  const queries = queriesFor(filterIds).slice(0, 3);
+  const queries = filterQueries(filterIds);
   if (queries.length === 0) return [];
   const out: Track[] = [];
   const seen = new Set<string>();
   const waves = await Promise.all(
     queries.map(async (q) => {
       try {
-        return await invoke<Track[]>("music_genre_pool", { query: q, limit: 60 });
+        const pool = await invoke<Track[]>("music_genre_pool", { query: q.query, limit: 60 });
+        // ⭐ Havuzdaki sanatçıları YALNIZ bu sorgunun filtreleriyle etiketle
+        // (lib/tags.ts): sanatçı → "sakin/rock" eşlemesinin tek kaynağı bu.
+        // Beklemiyoruz, öneri gecikmesine eklenmesin.
+        void noteGenrePool(q.ids, pool);
+        return pool;
       } catch (e) {
-        console.error("[resonance] tür havuzu alınamadı:", q, e);
+        console.error("[resonance] tür havuzu alınamadı:", q.query, e);
         return [] as Track[];
       }
     })
@@ -1245,10 +1176,6 @@ async function genrePoolFor(filterIds: string[]): Promise<Track[]> {
       out.push(t);
     }
   }
-  // ⭐ Havuzdaki sanatçıları filtre kimlikleriyle etiketle (lib/tags.ts):
-  // veritabanında tür alanı olmadığı için sanatçı → "sakin/rock" eşlemesinin
-  // TEK kaynağı bu havuz. Beklemiyoruz, öneri gecikmesine eklenmesin.
-  void noteGenrePool(filterIds, out);
   return out;
 }
 

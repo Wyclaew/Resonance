@@ -1239,6 +1239,19 @@ pub async fn measure_loudness(
     Ok(LoudnessResult { lufs, peak_db })
 }
 
+/// Tarz denetimi için şarkının enerji özellikleri; dosya inmemişse null.
+#[tauri::command]
+pub async fn measure_features(
+    app: AppHandle,
+    source_id: String,
+) -> Result<Option<crate::features::Features>, String> {
+    let cache = audio_cache_dir(&app).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || ytdlp::measure_features(&cache, &source_id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioStatus {

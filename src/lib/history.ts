@@ -62,16 +62,19 @@ export async function getRecentTracks(limit = 12): Promise<Track[]> {
 // Bu bir listeye EKLEME değildir: İndirilenler `cache.downloaded=1` ister,
 // Kütüphane playlist'leri gösterir → parça yalnız öğrenme sinyali olarak sayılır.
 /**
- * @param context 'filter' → Keşfet'te tür/ruh hali filtresiyle dinlendi
- *   (yönlendirilmiş dinleme; genel zevk profiline tam ağırlıkla girmez).
+ * @param context 'filter' → Keşfet'te filtreyle ya da yalıtılmış listede
+ *   dinlendi; 'list' → gerçek liste olmayan bir listede (akıllı liste, sanatçı).
  * @param playlistId dinleme bir listede olduysa o liste (liste profili buradan
  *   türetilir, bkz. playlistProfile.ts).
+ * @param rec parça öneri miydi? Genel zevke ne kadar sayılacağını belirler
+ *   (tasteCore.ts `playWeight`).
  */
 export async function recordPlay(
   track: Track,
   msPlayed: number,
   context: string | null = null,
-  playlistId: string | null = null
+  playlistId: string | null = null,
+  rec: { isRec: boolean; seedArtist?: string } = { isRec: false }
 ): Promise<void> {
   if (!isTauri() || msPlayed < 1000) return;
   try {
@@ -81,8 +84,8 @@ export async function recordPlay(
     await db.execute(
       `INSERT INTO play_history
          (track_id, played_at, ms_played, hour, dow, uid, device_id, context,
-          playlist_id, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $2)`,
+          playlist_id, is_rec, seed_artist, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $2)`,
       [
         track.id,
         d.getTime(),
@@ -93,6 +96,8 @@ export async function recordPlay(
         getDeviceId(),
         context,
         playlistId,
+        rec.isRec ? 1 : 0,
+        (rec.isRec && rec.seedArtist) || null,
       ]
     );
     notifyLocalChange();

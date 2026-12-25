@@ -38,7 +38,8 @@ export interface DiscoveryFilter {
 export const DISCOVERY_FILTERS: DiscoveryFilter[] = [
   // — Ruh hali
   { id: "calm", term: "calm", kind: "mood", labelKey: "filter.calm",
-    queries: ["calm hits", "sakin şarkılar", "chill hits"] },
+    // "chill hits" çıkarıldı: canlı sorguda Nirvana ve Foo Fighters getiriyordu.
+    queries: ["calm hits", "sakin şarkılar"] },
   { id: "energetic", term: "energetic", kind: "mood", labelKey: "filter.energetic",
     queries: ["energetic hits", "hareketli şarkılar", "upbeat hits"] },
   { id: "sad", term: "sad", kind: "mood", labelKey: "filter.sad",
@@ -119,12 +120,44 @@ export function filterById(id: string): DiscoveryFilter | undefined {
  * "veya" demektir (Rock + Metal → ikisinden de gelir).
  */
 export function queriesFor(ids: string[]): string[] {
+  return filterQueries(ids).map((q) => q.query);
+}
+
+/** Enerjisi belli ruh halleri: karışık seçimde listenin tarzını bunlar taşır. */
+const DIRECTION: Record<string, "calm" | "lively"> = {
+  calm: "calm",
+  focus: "calm",
+  energetic: "lively",
+  party: "lively",
+};
+
+/** Seçili filtrelerin enerji yönü; yoksa ya da çelişiyorsa null. */
+export function energyDirection(ids: string[]): "calm" | "lively" | null {
+  const dirs = new Set(ids.map((id) => DIRECTION[id]).filter(Boolean));
+  return dirs.size === 1 ? [...dirs][0] : null;
+}
+
+export interface FilterQuery {
+  query: string;
+  /** Sorgunun GERÇEKTEN temsil ettiği filtreler (sanatçı etiketi bunlardan). */
+  ids: string[];
+}
+
+const MAX_QUERIES = 3;
+/** Yönlü seçimde en çok bu kadar sorgu yönsüz filtreden gelir. */
+const MAX_SIDE_QUERIES = 1;
+
+/**
+ * @param anchored Liste tarzı için: `calm`/`focus` (ya da `energetic`/`party`)
+ *   ana kaynak olur, "nostaljik", "yolculuk" gibi enerjisi belirsiz filtreler en
+ *   çok bir sorguyla katkı verir. Eskiden hepsi eşitti; sakin listede seçimlerin
+ *   %90'ında sakin olmayan bir havuz vardı.
+ */
+export function filterQueries(ids: string[], anchored = false): FilterQuery[] {
   const sel = ids.map(filterById).filter(Boolean) as DiscoveryFilter[];
   const moods = sel.filter((f) => f.kind === "mood");
   const genres = sel.filter((f) => f.kind === "genre");
-  // Tarafsız karıştırma (recommender.ts): `sort(() => Math.random() - 0.5)`
-  // ilk öğeleri öne yığar.
-  const shuffle = shuffleArray;
+  const main = anchored && energyDirection(ids) ? sel.filter((f) => DIRECTION[f.id]) : [];
 
   if (moods.length > 0 && genres.length > 0) {
     // ⭐ HER TÜRE BİR SORGU GARANTİSİ. Eskiden tüm mood×genre çiftleri üretilip
@@ -134,18 +167,27 @@ export function queriesFor(ids: string[]): string[] {
     // eşleştirilir.
     // "songs" yerine "hits": stok/telifsiz müzik kanalları "… songs" ifadesine
     // SEO yapıyor.
-    return shuffle(genres)
-      .slice(0, 3)
+    return shuffleArray(genres)
+      .slice(0, MAX_QUERIES)
       .map((g) => {
-        const m = shuffle(moods)[0];
-        return `${m.term} ${g.term} hits`;
+        const m = shuffleArray(main.length > 0 ? main : moods)[0];
+        return { query: `${m.term} ${g.term} hits`, ids: [m.id, g.id] };
       });
   }
 
+  const ask = (f: DiscoveryFilter, query: string): FilterQuery => ({ query, ids: [f.id] });
+  if (main.length > 0 && main.length < sel.length) {
+    const side = shuffleArray(sel.filter((f) => !DIRECTION[f.id]))
+      .slice(0, MAX_SIDE_QUERIES)
+      .map((f) => ask(f, shuffleArray(f.queries)[0]));
+    const core = shuffleArray(main.flatMap((f) => f.queries.map((q) => ask(f, q))));
+    return [...core.slice(0, MAX_QUERIES - side.length), ...side];
+  }
+
   // Tek grup: her filtrenin kendi hazır sorgularından rastgele biri.
-  return shuffle(sel)
-    .slice(0, 3)
-    .map((f) => f.queries[Math.floor(Math.random() * f.queries.length)]);
+  return shuffleArray(sel)
+    .slice(0, MAX_QUERIES)
+    .map((f) => ask(f, shuffleArray(f.queries)[0]));
 }
 
 /** Tamamen rastgele bir filtre seti ("Rastgele" düğmesi). */

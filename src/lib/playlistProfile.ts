@@ -1,6 +1,7 @@
 import { getDb, isTauri } from "./db";
 import { decayWeight } from "./karma";
 import { notifyLocalChange } from "./sync/engine";
+import { parseStyle } from "./tasteCore";
 import {
   durationFit,
   isComplete,
@@ -53,20 +54,6 @@ const TASTE_TTL_MS = 60_000;
 const styles = new Map<string, PlaylistStyle>();
 const tastes = new Map<string, { at: number; taste: PlaylistTaste }>();
 
-function parseStyle(raw: string | null | undefined): PlaylistStyle {
-  if (!raw) return { ...DEFAULT_STYLE };
-  try {
-    const p = JSON.parse(raw) as Partial<PlaylistStyle>;
-    return {
-      filters: Array.isArray(p.filters) ? p.filters : [],
-      styles: Array.isArray(p.styles) ? p.styles : [],
-      isolate: p.isolate !== false,
-    };
-  } catch {
-    return { ...DEFAULT_STYLE };
-  }
-}
-
 /** Açılışta ve uzaktan değişiklik gelince çağrılır. */
 export async function loadPlaylistStyles(): Promise<void> {
   if (!isTauri()) return;
@@ -76,7 +63,7 @@ export async function loadPlaylistStyles(): Promise<void> {
       `SELECT id, style_json FROM playlists WHERE deleted = 0`
     );
     styles.clear();
-    for (const r of rows) styles.set(r.id, parseStyle(r.style_json));
+    for (const r of rows) styles.set(r.id, parseStyle(r.style_json) ?? { ...DEFAULT_STYLE });
   } catch (e) {
     console.error("[resonance] liste tarzları yüklenemedi:", e);
   }

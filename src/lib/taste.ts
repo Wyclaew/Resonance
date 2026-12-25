@@ -1,4 +1,5 @@
 import { getDb, isTauri } from "./db";
+import { PLAY_ROWS_SQL, playWeight, type PlayRow } from "./tasteCore";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ZAMAN-BAĞLAMLI ZEVK PROFİLİ — "bu saatte ne dinlemek istersin?"
@@ -105,33 +106,21 @@ export async function buildTasteProfile(force = false): Promise<void> {
   if (!force && Date.now() - builtAt < REBUILD_MS && profiles.size > 0) return;
   try {
     const db = await getDb();
-    const rows = await db.select<
-      {
-        artist: string;
-        ms_played: number;
-        duration_ms: number;
-        played_at: number;
-        hour: number;
-        dow: number;
-      }[]
-    >(
-      `SELECT t.artist, h.ms_played, t.duration_ms, h.played_at, h.hour, h.dow
-       FROM play_history h JOIN tracks t ON t.id = h.track_id
-       WHERE t.artist <> '' AND t.duration_ms > 0
-         -- Filtreli Keşfet dinlemesi "bu saatte ne dinlersin"i temsil etmez
-         -- (şarkıyı filtre seçti) — v1.9.7.
-         AND COALESCE(h.context, '') <> 'filter'`
-    );
+    const rows = await db.select<PlayRow[]>(`${PLAY_ROWS_SQL} AND t.duration_ms > 0`);
 
     const next = new Map<Bucket, BucketProfile>();
     const now = Date.now();
     for (const r of rows) {
+      // Filtrenin seçtiği şarkı "bu saatte ne dinlersin"i temsil etmez; kendi
+      // listeni dinlemek de genel zevke sayılmaz (tasteCore.ts).
+      const share = playWeight(r);
+      if (share === 0 || (r.context === "filter" && !r.playlist_id)) continue;
       const b = bucketFromRow(r.hour, r.dow);
       const p =
         next.get(b) ??
         ({ scores: new Map(), max: 0, confidence: 0, plays: 0 } as BucketProfile);
       const ratio = Math.max(0, Math.min(1, r.ms_played / r.duration_ms));
-      const w = ratioScore(ratio) * decay(now - r.played_at);
+      const w = share * ratioScore(ratio) * decay(now - r.played_at);
       const key = r.artist.toLowerCase();
       p.scores.set(key, (p.scores.get(key) ?? 0) + w);
       p.plays += 1;
