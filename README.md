@@ -12,6 +12,15 @@ Lightweight, karma-based personal music player. **Mac & Windows** (Android plann
 
 > Resonance is licensed under the [MIT License](LICENSE). This license covers the project software, not third-party music, media, or dependencies, which remain subject to their own rights and licenses. Use the application only with content you are authorized to access and in accordance with applicable platform terms.
 
+## Good to know
+
+- **Audio source:** sound always comes from YouTube. Spotify's audio can't be fetched, so an imported Spotify playlist is matched track by track on YouTube.
+- **Importing:** paste a public Spotify, YouTube or YouTube Music playlist link, or a Resonance share code (`RSNC1:…`). Without a key, Spotify gives at most 100 tracks per playlist; a free one-time key (Settings → Integrations) lifts that limit. YouTube gives about 100 tracks without signing in; choosing your browser in the same place uses its YouTube session for longer and private playlists. Cookies stay on your device.
+- **Your own files:** local songs are played in place, not copied, and count toward recommendations like any other track.
+- **Backups:** the exported JSON holds playlists and votes, not audio files, settings or secret keys.
+- **Personal use:** fetching audio from YouTube may conflict with YouTube's Terms of Service; use the app at your own risk.
+- **Built with:** Tauri, React, rodio, yt-dlp and ffmpeg.
+
 ## Development
 
 ```bash
