@@ -4,6 +4,7 @@ mod commands;
 mod db_guard;
 mod durable;
 mod eq;
+mod levels;
 #[cfg(desktop)]
 mod media_controls;
 mod spotify;
@@ -536,6 +537,7 @@ pub fn run() {
             commands::audio_set_volume,
             commands::audio_set_gain,
             commands::audio_set_eq,
+            commands::audio_set_levels,
             commands::update_ytdlp,
             commands::read_log,
             #[cfg(desktop)]

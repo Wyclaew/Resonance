@@ -17,6 +17,7 @@ use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
 use tauri::{AppHandle, Emitter};
 
 use crate::eq::EqShared;
+use crate::levels::{LevelFrame, Levels};
 use crate::output::{OutputSource, SharedGain};
 
 /// Müzik için kabul edilebilir en düşük örnekleme hızı.
@@ -185,6 +186,8 @@ pub struct AudioHandle {
     pub shared: Arc<Shared>,
     /// Ekolayzer ayarları: komut yazar, her ses kaynağı (EqSource) okur.
     pub eq: Arc<EqShared>,
+    /// Arayüz canlı seviye istiyor mu? Kapalıyken ölçüm de olay da yok.
+    pub levels_wanted: Arc<AtomicBool>,
 }
 
 impl AudioHandle {
@@ -236,18 +239,27 @@ pub fn start(app: AppHandle) -> AudioHandle {
     let shared_t = shared.clone();
     let eq = Arc::new(EqShared::default());
     let eq_t = eq.clone();
+    let levels_wanted = Arc::new(AtomicBool::new(false));
+    let wanted_t = levels_wanted.clone();
     std::thread::Builder::new()
         .name("resonance-audio".into())
-        .spawn(move || audio_loop(rx, shared_t, app, eq_t))
+        .spawn(move || audio_loop(rx, shared_t, app, eq_t, wanted_t))
         .expect("ses thread'i başlatılamadı");
     AudioHandle {
         tx: Mutex::new(tx),
         shared,
         eq,
+        levels_wanted,
     }
 }
 
-fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: Arc<EqShared>) {
+fn audio_loop(
+    rx: Receiver<AudioCmd>,
+    shared: Arc<Shared>,
+    app: AppHandle,
+    eq: Arc<EqShared>,
+    levels_wanted: Arc<AtomicBool>,
+) {
     // ⚠️ SES ÇIKIŞI AÇILIŞTA OLMAYABİLİR. Eskiden burada `return` vardı: cihaz
     // yoksa ses thread'i ölüyor ve uygulama o oturumda BİR DAHA hiçbir şey
     // çalmıyordu. Windows'ta otomatik başlatma ile açılan uygulama, Bluetooth
@@ -268,6 +280,8 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
     let mut volume = 0.9f32;
     let mut track_gain = 1.0f32;
     let mut gain = SharedGain::new(1.0);
+    let mut levels = Levels::new(levels_wanted.clone());
+    let mut levels_live = false;
     let mut load_id = 0u64;
     sink.set_volume(volume.min(1.0));
     // ⚠️ Uyarı AÇILIŞTA yayınlanamaz: ses thread'i frontend dinleyicilerinden
@@ -357,6 +371,7 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
                     };
                     track_gain = new_gain;
                     gain = SharedGain::new(track_gain * volume.max(1.0));
+                    levels = Levels::new(levels_wanted.clone());
                     load_id = new_load;
                     if fade_ms > 0 && !sink.empty() {
                         let old = std::mem::replace(&mut sink, fresh);
@@ -385,12 +400,12 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
                                     open_growing(&path, done.clone())?,
                                     eq.clone(),
                                     gain.clone(),
-                                )),
+                                ).with_levels(levels.clone())),
                                 None => sink.append(OutputSource::new(
                                     open_source(&path)?,
                                     eq.clone(),
                                     gain.clone(),
-                                )),
+                                ).with_levels(levels.clone())),
                             }
                             Ok(())
                         },
@@ -500,6 +515,17 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
             );
         }
 
+        // Canlı seviye: yalnız istenirken ve çalarken. Durunca bir kez sıfır
+        // gider ki çubuklar havada asılı kalmasın.
+        let want_levels = levels_wanted.load(Ordering::Relaxed);
+        if want_levels && playing {
+            levels_live = true;
+            let _ = app.emit_to("main", "audio-levels", levels.read());
+        } else if levels_live {
+            levels_live = false;
+            let _ = app.emit_to("main", "audio-levels", LevelFrame::default());
+        }
+
         // ── Crossfade rampaları (50 ms'de bir) ────────────────────────────
         // Sönenler: süre dolunca gerçekten durdurulur ve listeden düşer.
         fading.retain_mut(|f| {
@@ -524,7 +550,7 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
             }
         }
 
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(if levels_live { 32 } else { 50 }));
     }
 }
 

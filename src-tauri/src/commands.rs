@@ -1305,6 +1305,13 @@ pub fn audio_set_eq(
     audio.eq.set(crate::eq::EqParams { enabled, preamp_db, gains_db });
 }
 
+/// Canlı seviye olayını (`audio-levels`, ~30 Hz) aç/kapat. Arayüz yalnız
+/// pencere görünür, çalıyor ve bir görsel gerçekten istiyorken açar.
+#[tauri::command]
+pub fn audio_set_levels(audio: State<'_, AudioHandle>, on: bool) {
+    audio.levels_wanted.store(on, Ordering::Relaxed);
+}
+
 // --- yt-dlp çalışma-anı güncellemesi (eski sidecar'ı geçersiz kılar) ---
 
 /// Güncel yt-dlp ikilisinin tutulduğu dizin (app_config/bin). resolve_bin
