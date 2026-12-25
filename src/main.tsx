@@ -7,6 +7,7 @@ import "@fontsource-variable/archivo";
 import "@fontsource-variable/jetbrains-mono";
 import "./index.css";
 import { restoreDurableStorage } from "./lib/durableStorage";
+import { applyLook, readFirstPaint } from "./lib/look";
 import { invoke } from "@tauri-apps/api/core";
 
 // ⭐ ÖNEMLİ KONSOL HATALARI LOG DOSYASINA (v1.9.3): senkron ve uygulama
@@ -56,6 +57,8 @@ window.addEventListener("error", (e) => {
 window.addEventListener("unhandledrejection", (e) => {
   console.error("[resonance] yakalanmamış promise reddi:", e.reason);
 });
+
+applyLook(readFirstPaint().look ?? "plain");
 
 // Cihaz kimliği + oturum, uygulama bunları okumadan ÖNCE diskten geri gelsin.
 void restoreDurableStorage().finally(() => {

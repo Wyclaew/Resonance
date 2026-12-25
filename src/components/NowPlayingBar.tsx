@@ -15,7 +15,7 @@ import {
   CircleCheck,
   Loader2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePlayerStore, DISCOVERY_ID } from "../store/usePlayerStore";
 import { useAppStore } from "../store/useAppStore";
 import { useLibraryStore } from "../store/useLibraryStore";
@@ -30,6 +30,8 @@ import { voteCurrent, KARMA_EVENT, type KarmaEventDetail } from "../lib/vote";
 import AddToPlaylistButton from "./AddToPlaylistButton";
 import KarmaControl from "./KarmaControl";
 import PlayerMoreMenu from "./PlayerMoreMenu";
+import SoundBars from "./SoundBars";
+import { BOOST_MAX, snapVolume } from "../lib/volume";
 
 function VolumeIcon({ volume, muted }: { volume: number; muted: boolean }) {
   if (muted || volume === 0) return <VolumeX size={17} />;
@@ -141,9 +143,13 @@ export default function NowPlayingBar() {
   }
 
   const isPlaying = status === "playing";
+  const volumeRef = useRef<HTMLInputElement>(null);
+  const volumeBoost = useSettingsStore((s) => s.volumeBoost);
+  const volumeMax = volumeBoost ? BOOST_MAX : 1;
+  const shownVolume = muted ? 0 : volume;
 
   return (
-    <footer className="relative isolate flex h-20 shrink-0 items-center gap-4 border-t border-border bg-surface px-4">
+    <footer className="app-bar relative isolate flex h-20 shrink-0 items-center gap-4 border-t border-border bg-surface px-4">
       {/* Çalan kapağın çok hafif, bulanık yansıması — mini oynatıcıyla aynı dil.
           ⚠️ `overflow-hidden` YALNIZ bu katmanda: footer'ın kendisine konunca
           yukarı açılan menüler (listeye ekle, uyku) KESİLİYORDU (v1.9.3–1.9.6). */}
@@ -157,6 +163,7 @@ export default function NowPlayingBar() {
           />
         </div>
       )}
+      <SoundBars slider={volumeRef} />
       {/* Sol: şu an çalan */}
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <div
@@ -337,16 +344,24 @@ export default function NowPlayingBar() {
         >
           <VolumeIcon volume={volume} muted={muted} />
         </button>
-        <input
-          type="range"
-          min={0}
-          max={1}
-          step={0.01}
-          value={muted ? 0 : volume}
-          onChange={(e) => setVolume(Number(e.target.value))}
-          className="resonance-range w-24"
-          style={{ ["--pct" as string]: `${(muted ? 0 : volume) * 100}%` }}
-        />
+        <div className="relative flex items-center">
+          <input
+            ref={volumeRef}
+            type="range"
+            min={0}
+            max={volumeMax}
+            step={0.01}
+            value={shownVolume}
+            onChange={(e) => setVolume(snapVolume(Number(e.target.value), volumeMax))}
+            className={`resonance-range ${volumeBoost ? "is-boost w-32" : "w-24"}`}
+            style={{ ["--pct" as string]: `${(shownVolume / volumeMax) * 100}%` }}
+          />
+          {shownVolume > 1 && (
+            <span className="tnum pointer-events-none absolute right-0 top-full mt-0.5 text-[10px] font-semibold text-down">
+              {Math.round(shownVolume * 100)}%
+            </span>
+          )}
+        </div>
       </div>
     </footer>
   );

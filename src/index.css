@@ -252,20 +252,15 @@ textarea:focus-visible {
   border-radius: var(--radius);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .animate-fade-in,
-  .animate-panel-in,
-  .animate-pop-in,
-  .skeleton {
-    animation: none;
-  }
-}
-
-/* Arka plan FPS modu: pencere odağı yokken (ör. ikinci ekranda dururken) tüm
-   animasyon/geçişleri durdur → GPU/CPU yükü ciddi azalır. */
-.bg-throttle * {
+/* HAREKET KAPALI (güç tasarrufu, sistemin hareket azaltma tercihi ya da arka
+   plandaki pencere): `data-motion` özniteliğini lib/motion.ts yazar. */
+:root[data-motion="off"] *,
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after,
+:root[data-motion="off"] ::-webkit-slider-thumb {
   animation: none !important;
   transition: none !important;
+  scroll-behavior: auto !important;
 }
 
 /* İlerleme / ses kaydırıcıları — özel, ince, kehribar dolgulu */
@@ -301,4 +296,557 @@ textarea:focus-visible {
 .resonance-range:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* Ses yükseltici: %100 çentiği ortada, üstü ayrı renkte. */
+.resonance-range.is-boost {
+  background:
+    linear-gradient(var(--color-text), var(--color-text)) 50% 0 / 2px 100% no-repeat,
+    linear-gradient(
+      to right,
+      var(--color-accent) 0,
+      var(--color-accent) min(var(--pct, 0%), 50%),
+      var(--color-down) min(var(--pct, 0%), 50%),
+      var(--color-down) var(--pct, 0%),
+      var(--color-surface-3) var(--pct, 0%),
+      var(--color-surface-3) 100%
+    );
+}
+
+/* ═══ AÇILIŞ (Splash.tsx) ═══════════════════════════════════════════════ */
+@keyframes splash-fall {
+  to {
+    transform: translateY(101%);
+  }
+}
+@keyframes splash-beat {
+  0% {
+    transform: scaleY(0.08);
+  }
+  45% {
+    transform: scaleY(1.35);
+  }
+  70% {
+    transform: scaleY(0.7);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+@keyframes splash-leave {
+  to {
+    opacity: 0;
+    transform: translate(-50%, 40%);
+  }
+}
+.splash-col {
+  position: absolute;
+  top: -3px;
+  bottom: 0;
+  width: calc(100% / 7 + 1px);
+  background: var(--color-bg);
+  border-top: 3px solid var(--color-accent);
+  animation: splash-fall 0.42s cubic-bezier(0.7, 0, 0.84, 0) forwards;
+}
+.splash-logo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 9rem;
+  height: 9rem;
+  transform: translate(-50%, -50%);
+  animation: splash-leave 0.26s ease-in 0.52s forwards;
+}
+.splash-logo rect {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: splash-beat 0.5s cubic-bezier(0.3, 0.7, 0.3, 1) both;
+}
+.splash-logo rect:nth-child(3),
+.splash-logo rect:nth-child(5) {
+  animation-delay: 0.04s;
+}
+.splash-logo rect:nth-child(2),
+.splash-logo rect:nth-child(6) {
+  animation-delay: 0.08s;
+}
+.splash-logo rect:nth-child(1),
+.splash-logo rect:nth-child(7) {
+  animation-delay: 0.12s;
+}
+
+/* ═══ GÖRÜNÜMLER ════════════════════════════════════════════════════════
+   `data-look` kökte (uygulama) ya da bir kutuda (ayarlardaki önizleme) durur.
+   Her görünüm: renkler (koyu + açık) · köşe/yazı · sahne · giriş hareketi.
+   Vurgu rengi kullanıcınındır, hiçbir görünüm ona dokunmaz. */
+
+[data-look="plain"]:not(:root) {
+  --color-bg: #0c0c0d;
+  --color-surface: #141416;
+  --color-surface-2: #1c1c1f;
+  --color-surface-3: #252529;
+  --color-border: #2a2a2e;
+  --color-border-strong: #38383d;
+  --color-text: #e9e7e1;
+  --color-muted: #8d8d93;
+  --color-faint: #5e5e64;
+}
+[data-theme="light"] [data-look="plain"] {
+  --color-bg: #faf9f7;
+  --color-surface: #ffffff;
+  --color-surface-2: #f1efec;
+  --color-surface-3: #e6e3de;
+  --color-border: #e2dfd9;
+  --color-border-strong: #cdc8c0;
+  --color-text: #1c1b19;
+  --color-muted: #6b6862;
+  --color-faint: #97938c;
+}
+
+/* Sahne her şeyin arkasında; üstündeki yüzeyler onu geçirir. */
+.scene {
+  z-index: -10;
+}
+.scene * {
+  animation-play-state: paused;
+}
+.scene[data-playing] * {
+  animation-play-state: running;
+}
+.look-card .scene * {
+  animation-play-state: paused;
+}
+.look-card:is(:hover, :focus-visible, .is-selected) .scene * {
+  animation-play-state: running;
+}
+:root[data-look]:not([data-look="plain"])
+  :is(.app-main, .app-top, .app-body > :first-child) {
+  background-color: transparent;
+}
+:root[data-look]:not([data-look="plain"]) .app-bar {
+  background-color: color-mix(in oklab, var(--color-surface) 84%, transparent);
+}
+:root[data-look]:not([data-look="plain"]) .ambient-glow {
+  display: none;
+}
+
+/* Önizleme: gerçek ölçüde çizilip küçültülür. */
+.look-stage {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 640px;
+  height: 400px;
+  isolation: isolate;
+  transform-origin: 0 0;
+  transform: scale(0.19);
+}
+.look-card > :first-child {
+  container-type: inline-size;
+}
+.look-stage {
+  transform: scale(calc(100cqw / 640px));
+}
+
+/* ── PLAK: sıcak ahşap, köşede dönen plak, ortasında çalan kapak ── */
+[data-look="vinyl"] {
+  --color-bg: #130e0b;
+  --color-surface: #1c1511;
+  --color-surface-2: #261d17;
+  --color-surface-3: #33271f;
+  --color-border: #35281f;
+  --color-border-strong: #4d3b2e;
+  --color-text: #f2e7d7;
+  --color-muted: #a8957f;
+  --color-faint: #75644f;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.25rem;
+  --disc: #0a0706;
+  --groove: rgb(255 226 190 / 0.05);
+  --glint: rgb(255 226 190 / 0.1);
+}
+[data-theme="light"][data-look="vinyl"],
+[data-theme="light"] [data-look="vinyl"] {
+  --color-bg: #f3ebdc;
+  --color-surface: #f9f2e5;
+  --color-surface-2: #e7dac4;
+  --color-surface-3: #dac9af;
+  --color-border: #d9c8ad;
+  --color-border-strong: #bda685;
+  --color-text: #2b1d12;
+  --color-muted: #6a5541;
+  --color-faint: #927b61;
+  --disc: #e4d5bd;
+  --groove: rgb(70 42 18 / 0.09);
+  --glint: rgb(255 255 255 / 0.32);
+}
+.vinyl-disc,
+.vinyl-spin,
+.vinyl-glint {
+  position: absolute;
+  border-radius: 50%;
+}
+.vinyl-disc {
+  right: -17rem;
+  bottom: -15rem;
+  width: 46rem;
+  height: 46rem;
+  background:
+    repeating-radial-gradient(circle, transparent 0 3px, var(--groove) 3px 4px),
+    radial-gradient(
+      circle,
+      var(--disc) 0 34%,
+      color-mix(in oklab, var(--disc) 88%, var(--color-text)) 34.3% 34.9%,
+      var(--disc) 35.2% 49%,
+      color-mix(in oklab, var(--disc) 88%, var(--color-text)) 49.3% 49.9%,
+      var(--disc) 50.2%
+    );
+}
+.vinyl-spin {
+  inset: 0;
+  /* Yüzeydeki tek asimetrik iz: dönüş gözle görülsün. */
+  background: conic-gradient(
+    from 20deg,
+    transparent 0 8%,
+    var(--groove) 11%,
+    transparent 15% 58%,
+    var(--groove) 61%,
+    transparent 64%
+  );
+  animation: vinyl-spin 9s linear infinite;
+}
+.vinyl-label {
+  position: absolute;
+  inset: 33%;
+  overflow: hidden;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--color-accent) 0 50%,
+    color-mix(in oklab, var(--color-accent) 78%, var(--color-bg)) 50% 100%
+  );
+  opacity: 0.3;
+}
+.vinyl-label img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.vinyl-label::after {
+  content: "";
+  position: absolute;
+  inset: 46%;
+  border-radius: 50%;
+  background: var(--color-bg);
+}
+/* Işık plakla DÖNMEZ; gerçek plaktaki gibi yerinde durur. */
+.vinyl-glint {
+  inset: 0;
+  background: conic-gradient(
+    from 300deg,
+    transparent 0 4%,
+    var(--glint) 9%,
+    transparent 14% 50%,
+    var(--glint) 58%,
+    transparent 64%
+  );
+}
+@keyframes vinyl-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes vinyl-in {
+  from {
+    opacity: 0;
+    transform: translateX(26px) rotate(0.8deg);
+  }
+}
+:root[data-look="vinyl"] .animate-fade-in {
+  animation: vinyl-in 0.5s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+
+/* ── FOSFOR: osiloskop; köşesiz, monospace, basamaklı hareket ── */
+[data-look="phosphor"] {
+  --color-bg: #050a08;
+  --color-surface: #09120e;
+  --color-surface-2: #0f1c17;
+  --color-surface-3: #182a22;
+  --color-border: #1a2e26;
+  --color-border-strong: #2c4a3d;
+  --color-text: #d8f2e6;
+  --color-muted: #82a796;
+  --color-faint: #547464;
+  --radius: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --font-display: var(--font-mono);
+}
+[data-theme="light"][data-look="phosphor"],
+[data-theme="light"] [data-look="phosphor"] {
+  --color-bg: #e6ecda;
+  --color-surface: #f0f4e6;
+  --color-surface-2: #cfd9be;
+  --color-surface-3: #bfcbaa;
+  --color-border: #b9c6a4;
+  --color-border-strong: #93a37c;
+  --color-text: #172010;
+  --color-muted: #485639;
+  --color-faint: #6f7e59;
+}
+.phosphor-grid {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(var(--color-border) 1px, transparent 1px) 0 0 / 100% 48px,
+    linear-gradient(90deg, var(--color-border) 1px, transparent 1px) 0 0 / 48px 100%;
+  opacity: 0.35;
+}
+.phosphor-trace {
+  position: absolute;
+  left: 0;
+  bottom: 9%;
+  width: 100%;
+  height: 40%;
+  color: var(--color-accent);
+  opacity: 0.2;
+  transition: opacity 0.6s;
+}
+.scene[data-playing] .phosphor-trace {
+  opacity: 0.32;
+}
+.phosphor-trace path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+}
+.phosphor-beam {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    transparent 80%,
+    color-mix(in oklab, var(--color-accent) 9%, transparent) 99.6%,
+    color-mix(in oklab, var(--color-accent) 40%, transparent)
+  );
+  animation: phosphor-beam 6s linear infinite;
+}
+@keyframes phosphor-beam {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(100%);
+  }
+}
+@keyframes phosphor-in {
+  from {
+    opacity: 0.2;
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+:root[data-look="phosphor"] .animate-fade-in {
+  animation: phosphor-in 0.28s steps(9) backwards;
+}
+:root[data-look="phosphor"] .font-display {
+  letter-spacing: -0.04em;
+  text-shadow: 0 0 14px color-mix(in oklab, var(--color-accent) 55%, transparent);
+}
+:root[data-look="phosphor"][data-theme="light"] .font-display {
+  text-shadow: none;
+}
+
+/* ── KUTUP: gece göğü, ağır akan ışık şeritleri, cam yüzeyler ── */
+[data-look="aurora"] {
+  --color-bg: #070a14;
+  --color-surface: #0f1424;
+  --color-surface-2: #181f35;
+  --color-surface-3: #242d49;
+  --color-border: #222b46;
+  --color-border-strong: #384468;
+  --color-text: #e8ecf9;
+  --color-muted: #959fbf;
+  --color-faint: #636d8f;
+  --radius-md: 0.75rem;
+  --radius-lg: 1.125rem;
+  --radius-xl: 1.5rem;
+  --ribbon: 0.34;
+  --sky-1: #2fd6a3;
+  --sky-2: #5b7cff;
+}
+[data-theme="light"][data-look="aurora"],
+[data-theme="light"] [data-look="aurora"] {
+  --color-bg: #edf1f8;
+  --color-surface: #fbfcff;
+  --color-surface-2: #e2e8f3;
+  --color-surface-3: #d2dbea;
+  --color-border: #d1daea;
+  --color-border-strong: #aebbd2;
+  --color-text: #151b2b;
+  --color-muted: #55607a;
+  --color-faint: #8590a8;
+  --ribbon: 0.4;
+  --sky-1: #7fe3c6;
+  --sky-2: #a9baff;
+}
+.aurora-ribbon {
+  position: absolute;
+  left: -30%;
+  width: 160%;
+  height: 75%;
+  opacity: var(--ribbon);
+}
+.aurora-a {
+  top: -30%;
+  background: radial-gradient(closest-side, var(--sky-1), transparent);
+  animation: aurora-a 23s ease-in-out infinite alternate;
+}
+.aurora-b {
+  top: -10%;
+  background: radial-gradient(closest-side, var(--sky-2), transparent);
+  animation: aurora-b 31s ease-in-out infinite alternate;
+}
+.aurora-c {
+  top: 45%;
+  background: radial-gradient(closest-side, var(--color-accent), transparent);
+  opacity: calc(var(--ribbon) * 0.6);
+  animation: aurora-c 27s ease-in-out infinite alternate;
+}
+@keyframes aurora-a {
+  from {
+    transform: translate(-22%, -8%) rotate(-14deg) scaleY(0.5);
+  }
+  to {
+    transform: translate(20%, 14%) rotate(9deg) scaleY(0.85);
+  }
+}
+@keyframes aurora-b {
+  from {
+    transform: translate(26%, 10%) rotate(12deg) scaleY(0.75);
+  }
+  to {
+    transform: translate(-18%, -12%) rotate(-10deg) scaleY(0.42);
+  }
+}
+@keyframes aurora-c {
+  from {
+    transform: translate(-28%, 16%) rotate(8deg) scaleY(0.4);
+  }
+  to {
+    transform: translate(24%, -4%) rotate(-12deg) scaleY(0.7);
+  }
+}
+/* Gökyüzü müzik dursa da akar: hızı zaten nefes gibi. */
+:not(.look-stage) > .scene .aurora-ribbon {
+  animation-play-state: running;
+}
+:root[data-look="aurora"] .app-bar {
+  background-color: color-mix(in oklab, var(--color-surface) 70%, transparent);
+}
+@keyframes aurora-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+:root[data-look="aurora"] .animate-fade-in {
+  animation: aurora-in 0.6s ease-out both;
+}
+
+/* ── BASKI: iki renk serigrafi; kalın çizgi, sert gölge, kare kare hareket ── */
+[data-look="print"] {
+  --color-bg: #18171c;
+  --color-surface: #201f25;
+  --color-surface-2: #2b2931;
+  --color-surface-3: #3a3741;
+  --color-border: #45414d;
+  --color-border-strong: #6d6777;
+  --color-text: #f7f1e1;
+  --color-muted: #aaa39c;
+  --color-faint: #78727a;
+  --radius: 0.125rem;
+  --radius-md: 0.125rem;
+  --radius-lg: 0.1875rem;
+  --radius-xl: 0.25rem;
+  --ink: 0.2;
+}
+[data-theme="light"][data-look="print"],
+[data-theme="light"] [data-look="print"] {
+  --color-bg: #f4eedd;
+  --color-surface: #fdf9ee;
+  --color-surface-2: #e9e1cc;
+  --color-surface-3: #d9cfb6;
+  --color-border: #c4b999;
+  --color-border-strong: #6b6250;
+  --color-text: #1a1814;
+  --color-muted: #5c5546;
+  --color-faint: #857c68;
+  --ink: 0.3;
+}
+.print-ink {
+  position: absolute;
+  width: 44rem;
+  height: 44rem;
+  border-radius: 50%;
+  opacity: var(--ink);
+  background-size: 13px 13px;
+  -webkit-mask-image: linear-gradient(200deg, #000 25%, transparent 78%);
+  mask-image: linear-gradient(200deg, #000 25%, transparent 78%);
+}
+.print-a {
+  right: -8rem;
+  top: -12rem;
+  background-image: radial-gradient(circle, var(--color-accent) 38%, transparent 41%);
+  animation: print-a 3.2s steps(8) infinite alternate;
+}
+.print-b {
+  right: 6rem;
+  top: -4rem;
+  background-image: radial-gradient(circle, var(--color-down) 30%, transparent 33%);
+  animation: print-b 4.4s steps(10) infinite alternate;
+}
+@keyframes print-a {
+  to {
+    transform: translate(-18px, 14px) rotate(7deg);
+  }
+}
+@keyframes print-b {
+  to {
+    transform: translate(26px, -12px) rotate(-9deg);
+  }
+}
+/* Önizlemede nokta küçülüp kaybolmasın. */
+.look-stage .print-ink {
+  width: 30rem;
+  height: 30rem;
+  opacity: 0.7;
+  background-size: 34px 34px;
+}
+:root[data-look="print"] .app-bar {
+  border-top: 2px solid var(--color-text);
+}
+:root[data-look="print"] .app-body > :first-child {
+  border-right: 2px solid var(--color-text);
+}
+:root[data-look="print"] .app-main :is(.rounded-lg, .rounded-xl).border {
+  box-shadow: 3px 3px 0 var(--color-border-strong);
+}
+:root[data-look="print"] .font-display {
+  font-weight: 850;
+  letter-spacing: -0.045em;
+}
+@keyframes print-in {
+  0% {
+    opacity: 0;
+    transform: translate(-10px, 8px);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(4px, -3px);
+  }
+}
+:root[data-look="print"] .animate-fade-in {
+  animation: print-in 0.24s steps(4) backwards;
 }

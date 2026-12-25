@@ -38,6 +38,7 @@ import {
 } from "../lib/advance";
 import { setArtistPref, PREF_MORE } from "../lib/prefs";
 import { useSettingsStore } from "./useSettingsStore";
+import { volumeCap } from "../lib/volume";
 import { useToastStore } from "./useToastStore";
 import { useAppStore } from "./useAppStore";
 import { t } from "../lib/i18n";
@@ -275,7 +276,7 @@ function newLoadToken(): number {
 function pushVolume(): void {
   if (!isTauri()) return;
   const { volume, muted } = usePlayerStore.getState();
-  invoke("audio_set_volume", { volume: muted ? 0 : volume }).catch(() => {});
+  invoke("audio_set_volume", { volume: muted ? 0 : Math.min(volume, volumeCap()) }).catch(() => {});
 }
 
 const GAIN_WAIT_MS = 400;
@@ -530,7 +531,8 @@ let sleepBaseVolume = 0;
 /** Fade sırasında kısılan sesi kullanıcının seviyesine geri getirir. */
 function restoreVolumeAfterSleep(): void {
   if (sleepBaseVolume > 0) {
-    usePlayerStore.setState({ volume: sleepBaseVolume });
+    // Sönme sürerken yükseltici kapatılmış olabilir.
+    usePlayerStore.setState({ volume: Math.min(sleepBaseVolume, volumeCap()) });
     sleepBaseVolume = 0;
     pushVolume();
   }
@@ -1136,7 +1138,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         const t0 = Date.now();
         sleepFade = setInterval(() => {
           const p = Math.min(1, (Date.now() - t0) / (fadeSec * 1000));
-          const v = sleepBaseVolume * (1 - p);
+          const v = Math.min(sleepBaseVolume, volumeCap()) * (1 - p);
           if (isTauri()) invoke("audio_set_volume", { volume: v }).catch(() => {});
           if (p >= 1) clearInterval(sleepFade);
         }, 500);
@@ -1756,7 +1758,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   setVolume: (v) => {
-    const vol = Math.max(0, Math.min(1, v));
+    // Bozuk kayıt (NaN) sesi kilitlemesin; sınır ses yükselticiye bağlı.
+    const vol = Number.isFinite(v) ? Math.max(0, Math.min(volumeCap(), v)) : 1;
     set({ volume: vol, muted: false });
     pushVolume(); // parça kazancıyla çarpılır (ses eşitleme)
     persistVolume(vol);
