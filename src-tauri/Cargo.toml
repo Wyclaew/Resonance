@@ -24,6 +24,8 @@ log = "0.4"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-log = "2"
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+# Yedekleme ve geri yükleme (db_guard.rs). Eklentinin zaten çektiği sürüm.
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
 
 # Ses motoru: rodio (çıkış) + symphonia (m4a/aac/mp3/flac/ogg çözümleme).
 # Sesi yt-dlp ile cache'e indirip yerelden çalıyoruz; bu, webview codec
@@ -62,5 +64,8 @@ raw-window-handle = "0.6"
 codegen-units = 1
 lto = true
 opt-level = "s"
-panic = "abort"
+# `panic = "abort"` KULLANMA: ses motoru bozuk dosyanın çözümleyici paniğini
+# `catch_unwind` ile yakalıyor (audio.rs). Abort'ta tek bozuk dosya uygulamayı
+# kapatıyordu.
+panic = "unwind"
 strip = true

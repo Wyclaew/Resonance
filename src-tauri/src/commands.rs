@@ -481,6 +481,13 @@ pub fn set_tray_title(app: AppHandle, text: String) {
 /// pencere gizlenmişse kullanıcının başka dönüş yolu yok.
 #[tauri::command]
 pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
+    show_main_window(&app);
+    Ok(())
+}
+
+/// Ana pencereyi geri getirmenin TEK yolu: menü çubuğu, Dock simgesi ve ikinci
+/// kez açma hepsi buradan geçer.
+pub fn show_main_window(app: &AppHandle) {
     // macOS'ta pencere gizlenirken uygulama menü çubuğuna çekilmişti
     // (Accessory); pencereyi geri getirirken normal uygulamaya dönüyoruz,
     // yoksa Dock ikonu ve ⌘Tab sırası eksik kalır.
@@ -493,7 +500,6 @@ pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
         let _ = w.show();
         let _ = w.set_focus();
     }
-    Ok(())
 }
 
 /// Seçilen dosya/klasörleri tarar ve içe aktarılabilir parçaları döndürür.
@@ -1067,48 +1073,16 @@ pub fn export_data(app: AppHandle, json: String) -> Result<String, String> {
 
 // --- Veritabanı yedekleme / geri yükleme (veri kaybına karşı güvenlik ağı) ---
 
-fn epoch_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().app_config_dir().map_err(|e| e.to_string())
 }
 
-fn db_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
-    let cfg = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    Ok((cfg.join("resonance.db"), cfg.join("backups")))
-}
-
-fn prune_backups(bdir: &Path, keep: usize) {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(bdir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n.starts_with("resonance-") && n.ends_with(".db"))
-                .unwrap_or(false)
-        })
-        .collect();
-    files.sort(); // zaman damgalı ada göre artan
-    while files.len() > keep {
-        let _ = std::fs::remove_file(files.remove(0));
-    }
-}
-
-/// Mevcut DB'yi zaman damgalı bir yedeğe kopyalar (son 12 tutulur).
+/// Mevcut DB'nin tutarlı bir yedeğini alır (son 12 tutulur, bkz. db_guard.rs).
 #[tauri::command]
-pub fn backup_db(app: AppHandle) -> Result<String, String> {
-    let (db, bdir) = db_paths(&app)?;
-    if !db.exists() {
-        return Err("Veritabanı bulunamadı".into());
-    }
-    std::fs::create_dir_all(&bdir).map_err(|e| e.to_string())?;
-    let dest = bdir.join(format!("resonance-{}.db", epoch_secs()));
-    std::fs::copy(&db, &dest).map_err(|e| e.to_string())?;
-    prune_backups(&bdir, 12);
+pub async fn backup_db(app: AppHandle) -> Result<String, String> {
+    let dest = crate::db_guard::backup(&config_dir(&app)?)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
     Ok(dest.to_string_lossy().to_string())
 }
 
@@ -1123,9 +1097,10 @@ pub struct BackupInfo {
 
 #[tauri::command]
 pub fn list_backups(app: AppHandle) -> Vec<BackupInfo> {
-    let Ok((_, bdir)) = db_paths(&app) else {
+    let Ok(cfg) = config_dir(&app) else {
         return vec![];
     };
+    let bdir = crate::db_guard::backup_dir(&cfg);
     let mut out = vec![];
     if let Ok(rd) = std::fs::read_dir(&bdir) {
         for e in rd.flatten() {
@@ -1152,13 +1127,14 @@ pub fn list_backups(app: AppHandle) -> Vec<BackupInfo> {
     out
 }
 
-/// Bir yedeği geri yükler: önce mevcut DB'yi yedekler, sonra üzerine kopyalar
-/// ve uygulamayı yeniden başlatır (yeni DB yüklensin).
+/// Bir yedeği geri yükler: dosya doğrulanıp hazırlanır, uygulama yeniden
+/// başlar ve değişim açılışta (veritabanı bağlantısı yokken) yapılır. Mevcut
+/// durum o anda ayrıca yedeklenir.
 #[tauri::command]
-pub fn restore_backup(app: AppHandle, path: String) -> Result<(), String> {
-    let (db, _) = db_paths(&app)?;
-    let _ = backup_db(app.clone()); // mevcut durumu da koru
-    std::fs::copy(&path, &db).map_err(|e| e.to_string())?;
+pub async fn restore_backup(app: AppHandle, path: String) -> Result<(), String> {
+    crate::db_guard::stage_restore(&config_dir(&app)?, Path::new(&path))
+        .await
+        .map_err(|e| format!("{e:#}"))?;
     app.restart()
 }
 

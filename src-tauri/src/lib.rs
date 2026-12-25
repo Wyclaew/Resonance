@@ -1,6 +1,7 @@
 mod audio;
 mod browser_login;
 mod commands;
+mod db_guard;
 mod durable;
 mod eq;
 #[cfg(desktop)]
@@ -418,9 +419,9 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.set_focus();
-            }
+            // İkinci kez açma = "pencereyi göster": pencere gizliyken yalnız
+            // `set_focus` hiçbir şey yapmıyordu.
+            commands::show_main_window(app);
         }));
         // Windows açılışında otomatik başlatma (Ayarlar'dan aç/kapa).
         // Dosya seçici (yerel müzik dosyalarını içe aktarmak için).
@@ -435,6 +436,20 @@ pub fn run() {
         builder =
             builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     }
+
+    // ⚠️ SIRA ÖNEMLİ: SQL eklentisinden ve pencerelerden ÖNCE çalışmalı
+    // (bekleyen geri yükleme dosyayı değiştirir). Tek örnek eklentisinden
+    // sonra: ikinci kopya buraya gelmeden kapanır.
+    builder = builder.plugin(
+        tauri::plugin::Builder::<tauri::Wry>::new("db-guard")
+            .setup(|app, _| {
+                let cfg = app.path().app_config_dir()?;
+                let latest = migrations().iter().map(|m| m.version).max().unwrap_or(0);
+                tauri::async_runtime::block_on(db_guard::prepare(&cfg, latest));
+                Ok(())
+            })
+            .build(),
+    );
 
     builder
         .plugin(
@@ -622,6 +637,15 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            // Dock simgesine (ya da Finder'dan uygulamaya) tıklanınca gizlenmiş
+            // ana pencere geri gelsin. Mini oynatıcı da "görünür pencere"
+            // sayıldığı için `has_visible_windows`a bakılmaz.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                commands::show_main_window(_app);
+            }
+        });
 }

@@ -3980,6 +3980,7 @@ dependencies = [
  "serde",
  "serde_json",
  "souvlaki",
+ "sqlx",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
