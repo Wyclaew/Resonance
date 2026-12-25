@@ -10,7 +10,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "node tests/run.mjs"
+    "test": "node tests/run.mjs",
+    "check": "node scripts/check.mjs"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.0",
