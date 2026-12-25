@@ -1,252 +1,61 @@
 import { create } from "zustand";
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { register } from "@tauri-apps/plugin-global-shortcut";
-import type {
-  PlaybackStatus,
-  QueueItem,
-  RepeatMode,
-  ShuffleMode,
-  Track,
-} from "../types";
+import { invoke } from "@tauri-apps/api/core";
+import type { QueueItem, RepeatMode, Track } from "../types";
 import { isTauri } from "../lib/db";
-import {
-  getRecommendations,
-  recordRecommended,
-  songCore,
-  type Recommendation,
-} from "../lib/recommender";
-import { recordPlay } from "../lib/history";
+import { getRecommendations, recordRecommended } from "../lib/recommender";
 import { recommendFor } from "../lib/playlistRadio";
-import { passesStyle } from "../lib/styleGate";
 import { playModeOf, savePlayMode } from "../lib/playMode";
-import {
-  getPlaylistStyle,
-  invalidatePlaylistTaste,
-  isRealPlaylist,
-} from "../lib/playlistProfile";
+import { isRealPlaylist } from "../lib/playlistProfile";
 import { ensureTrack, relinkTrack } from "../lib/playlists";
 import { noteListen } from "../lib/mood";
-import { publishNowPlaying } from "../lib/nowPlaying";
-import { publishDeviceQueue } from "../lib/deviceQueue";
 import { gainForTrack, knownGain, premeasure } from "../lib/loudness";
 import { listDownloads } from "../lib/library";
-import {
-  MAX_QUICK_SKIPS,
-  nextStep,
-  queueWindow,
-  retryDelay,
-  type ExitReason,
-} from "../lib/advance";
+import { MAX_QUICK_SKIPS, nextStep, retryDelay } from "../lib/advance";
 import { setArtistPref, PREF_MORE } from "../lib/prefs";
 import { useSettingsStore } from "./useSettingsStore";
 import { volumeCap } from "../lib/volume";
 import { useToastStore } from "./useToastStore";
 import { useAppStore } from "./useAppStore";
 import { t } from "../lib/i18n";
+import type { PlayerState } from "./player/types";
+import { DISCOVERY_ID } from "./player/types";
+import {
+  toQueueItem,
+  weightedShuffle,
+  toRecItem,
+  spreadByArtist,
+  reshuffleQueue,
+  withPending,
+} from "./player/queue";
+import { persistVolume, persistPlaybackState } from "./player/persist";
+import { scheduleLoadPrefetchOnly, prefetchNext } from "./player/prefetch";
+import { notePrev, recordOutgoing } from "./player/listening";
+import {
+  fetchAndInterleave,
+  buildExcludeCores,
+  seedArtistsOf,
+  rememberRecs,
+  takePrewarm,
+  dropPrewarm,
+  prewarmDiscovery,
+  TARGET_QUEUE_AHEAD,
+  feedQueue,
+  topUpQueue,
+  activateRadio,
+  recommendedThisSession,
+} from "./player/feed";
+import { syncMediaSession } from "./player/mediaSession";
+
+export { DISCOVERY_ID } from "./player/types";
+export { prewarmDiscovery } from "./player/feed";
+export { prewarmQueueUrls } from "./player/prefetch";
 
 // Oynatıcı durumu — Rust ses motoruna (rodio) Tauri komutlarıyla bağlı.
 // Pozisyon/durum, ses thread'inden gelen "playback-tick" olayıyla güncellenir.
 
-type KarmaTrack = Track & { karma?: number };
-
-interface PlayerState {
-  status: PlaybackStatus;
-  current: QueueItem | null;
-  queue: QueueItem[];
-  queueIndex: number;
-
-  positionMs: number;
-  durationMs: number;
-  volume: number;
-  muted: boolean;
-  /** Çalan parçanın ses eşitleme kazancı (lib/loudness.ts). 1 = düzeltme yok. */
-  trackGain: number;
-  shuffleMode: ShuffleMode;
-  repeat: RepeatMode;
-
-  // Resonance Radyosu
-  radioActive: boolean;
-  radioPlaylistId: string | null;
-  skippedRecIds: Set<string>;
-  discovering: boolean; // keşif hazırlanıyor (Sidebar butonu spinner gösterir)
-  // Şu anki keşif partisini getiren seed sanatçılar — "reroll"da dışlanır.
-  discoverySeedArtists: string[];
-  /** Keşfet filtreleri (lib/filters.ts id'leri). Boş = saf öğrenme algoritması. */
-  discoveryFilters: string[];
-  /** ⭐ TARZ KİLİDİ: bu tohum sanatçı sabitlenirse yeni partiler ağırlıklı
-   *  ondan beslenir ("bu tarzda devam et"). null = kilit yok. */
-  lockedSeedArtist: string | null;
-
-  // Uyku zamanlayıcı
-  sleepTimerEndsAt: number | null;
-  setSleepTimer: (minutes: number | null) => void;
-  /** Çalan şarkı bitince dur (süreye değil parçaya bağlı uyku). */
-  sleepAfterTrack: boolean;
-  setSleepAfterTrack: (on: boolean) => void;
-
-  error: string | null;
-
-  playNow: (
-    track: Track,
-    queue?: Track[],
-    playlistId?: string,
-    /** Bu milisaniyeden başlat (cihazlar arası "kaldığın yerden devam"). */
-    startMs?: number
-  ) => void;
-  /** Saf rastgele çalma (öneri serpiştirmesi YOK) — listedeki şarkılar karışır. */
-  playShuffled: (tracks: Track[], playlistId?: string) => void;
-  startSmartShuffle: (tracks: KarmaTrack[], playlistId: string) => Promise<void>;
-  startDiscovery: (opts?: { force?: boolean }) => Promise<void>;
-  rerollDiscovery: () => Promise<void>;
-  /** "Bunu daha çok böyle": çalanı bozmadan SIRADAKİLERİ bu tarza çevirir. */
-  moreLikeThis: (item: QueueItem) => Promise<void>;
-  setDiscoveryFilters: (ids: string[]) => void;
-  setLockedSeedArtist: (artist: string | null) => void;
-  restoreState: (track: Track, positionMs: number) => void;
-  /** Tam kuyruğu duraklatılmış olarak geri yükler (cihazlar arası devam). */
-  restoreQueue: (queue: QueueItem[], index: number, positionMs: number) => void;
-  restoreDiscovery: (state: DiscoveryResume) => void;
-  toggle: () => void;
-  /** Yön belli olan komutlar (medya tuşu, uzaktan kumanda): tekrarı zararsız. */
-  pause: () => void;
-  resume: () => void;
-  next: (reason?: ExitReason) => void;
-  prev: () => void;
-  jumpTo: (index: number) => void;
-  removeFromQueue: (uid: string) => void;
-  /** Çalanın hemen ardına koy. */
-  playNext: (track: Track) => void;
-  /** Elle eklenenlerin sonuna koy — listenin geri kalanından/önerilerden önce. */
-  addToQueue: (track: Track) => void;
-  moveInQueue: (from: number, to: number) => void;
-  seek: (ms: number) => void;
-  setVolume: (v: number) => void;
-  toggleMute: () => void;
-  cycleShuffle: () => void;
-  cycleRepeat: () => void;
-}
-
-// Kapat-aç arası Keşfet kuyruğunu hatırlamak için kaydedilen hafif durum.
-interface DiscoveryResume {
-  queue: QueueItem[];
-  queueIndex: number;
-  seedArtists: string[];
-  /** Kaydedilen Keşfet filtreleri — besleme aynı türle devam etsin. */
-  filters?: string[];
-  positionMs: number;
-}
-
 const repeatOrder: RepeatMode[] = ["off", "all", "one"];
-
-// Keşif modu: playlist'e bağlı olmayan, tamamen öğrenen algoritmanın önerileriyle
-// ilerleyen radyo. Bu özel kimlik radioPlaylistId olarak kullanılır.
-export const DISCOVERY_ID = "__discovery__";
-const WEEKLY_ID = "smart:discoverWeek";
-
-function toQueueItem(t: Track, playlistId?: string): QueueItem {
-  return { ...t, uid: crypto.randomUUID(), playlistId };
-}
-
-// Karma ağırlıklı karıştırma: yüksek karma daha öne, downvote'lu geriye.
-function weightedShuffle(tracks: KarmaTrack[]): KarmaTrack[] {
-  return tracks
-    .map((t) => {
-      const w = Math.max(0.12, 1 + (t.karma ?? 0) * 0.6);
-      // Exponential sıralama anahtarı → ağırlıklı rastgele sıra.
-      const key = -Math.log(Math.random()) / w;
-      return { t, key };
-    })
-    .sort((a, b) => a.key - b.key)
-    .map((x) => x.t);
-}
-
-// Bir öneriyi kuyruk öğesine çevir (araya serpiştirme + keşif için ortak).
-function toRecItem(r: Recommendation, playlistId: string): QueueItem {
-  return {
-    ...r,
-    uid: crypto.randomUUID(),
-    playlistId,
-    isRecommendation: true,
-    recSource: r.recSource,
-    recReason: r.reason,
-    // Tarz vekili + prob işareti kuyrukta TAŞINMALI: oturum modu parça
-    // bittiğinde bunlara bakıyor (bkz. recordOutgoing → noteListen).
-    seedArtist: r.seedArtist,
-    isProbe: r.isProbe,
-  };
-}
-
-// Çeşitlilik: bir öneri dizisinde arka arkaya AYNI sanatçı gelmesin. İki komşu
-// öğe aynı sanatçıysa, sonraki farklı sanatçılı öğeyle yer değiştirilir.
-function spreadByArtist<T extends { artist: string }>(items: T[]): T[] {
-  const out = [...items];
-  for (let i = 1; i < out.length; i++) {
-    if (out[i].artist && out[i].artist === out[i - 1].artist) {
-      let j = i + 1;
-      while (j < out.length && out[j].artist === out[i - 1].artist) j++;
-      if (j < out.length) [out[i], out[j]] = [out[j], out[i]];
-    }
-  }
-  return out;
-}
-
-// Öneri getir ve MEVCUT kuyruğa, queueIndex sonrasında recEveryN aralıkla
-// serpiştir. Hem startSmartShuffle (taze karışık kuyruk) hem de akıllı-karışığa
-// geçiş (mevcut kuyruk korunur) tarafından paylaşılır.
-async function fetchAndInterleave(
-  playlistId: string,
-  extraExclude: string[] = []
-) {
-  const s = useSettingsStore.getState();
-  if (!s.recEnabled || (!s.recYouTube && !s.recLibrary)) return;
-  const st = usePlayerStore.getState();
-  const remaining = Math.max(1, st.queue.length - st.queueIndex);
-  try {
-    const exclude = new Set<string>([
-      ...extraExclude,
-      ...st.queue.map((i) => i.id),
-      ...st.skippedRecIds,
-      ...recommendedThisSession,
-    ]);
-    // Listeye özel öneri (lib/playlistRadio.ts): tohumlar listeden/tarzından.
-    const recs = await recommendFor({
-      playlistId,
-      excludeIds: exclude,
-      excludeCores: buildExcludeCores(),
-      limit: Math.max(2, Math.ceil(remaining / s.recEveryN) + 1),
-      useYouTube: s.recYouTube,
-      useLibrary: s.recLibrary,
-      halfLifeDays: s.karmaHalfLifeDays,
-    });
-    if (recs.length === 0) return;
-    rememberRecs(recs);
-    const spread = spreadByArtist(recs);
-    usePlayerStore.setState((state) => {
-      if (!state.radioActive || state.radioPlaylistId !== playlistId) return {};
-      const q = [...state.queue];
-      const recItems = spread.map((r) => toRecItem(r, playlistId));
-      // Mevcut konumdan sonra her recEveryN parçada bir öneri ekle.
-      let insertAt = state.queueIndex + s.recEveryN + 1;
-      let ri = 0;
-      while (ri < recItems.length && insertAt <= q.length) {
-        q.splice(insertAt, 0, recItems[ri++]);
-        insertAt += s.recEveryN + 1;
-      }
-      while (ri < recItems.length) q.push(recItems[ri++]);
-      return { queue: q };
-    });
-    // Önerileri konumlarından bağımsız hemen prefetch et (sıra gelince hazır olsun).
-    if (isTauri() && s.prefetchEnabled) {
-      const ids = new Set(recs.map((r) => r.id));
-      for (const item of usePlayerStore.getState().queue) {
-        if (item.isRecommendation && ids.has(item.id)) void prepareItem(item);
-      }
-    }
-  } catch (e) {
-    console.error("[resonance] öneriler serpiştirilemedi:", e);
-  }
-}
 
 // ⭐ ÇALMAK İSTENİYOR MU? Tek bayrak. Yalnız kullanıcının isteği değiştirir
 // (oynat/duraklat, uyku zamanlayıcı, "bitince dur"). Hata, ağ kopması ya da
@@ -539,123 +348,7 @@ function restoreVolumeAfterSleep(): void {
   }
 }
 
-// Ses düzeyini ayarlara debounce'lu kaydet (sürükleme sırasında DB'yi yormamak için).
-let volSaveTimer: ReturnType<typeof setTimeout> | undefined;
-function persistVolume(v: number) {
-  const s = useSettingsStore.getState();
-  if (!s.rememberVolume) return;
-  clearTimeout(volSaveTimer);
-  volSaveTimer = setTimeout(() => s.update("savedVolume", v), 600);
-}
-
-// Son çalan şarkı + pozisyonu ayarlara kaydet (kaldığın yerden devam). Tick her
-// 250ms geldiği için throttle'lanır (~5sn'de bir yazılır).
-let lastStateSave = 0;
-// Çalan durumu settings'e yazar (kaldığın yerden devam).
-// ⭐ KEŞFET AKTİFSE tüm kuyruğu kaydeder → kapat-aç son Keşfet partisini aynen
-// getirir, reroll atmadıkça değişmez (kullanıcı isteği). Değilse tek şarkı
-// (mode yok = geriye dönük uyumlu "single").
 let seekPersistTimer: ReturnType<typeof setTimeout> | undefined;
-// Son yazılan kuyruk (referansla karşılaştırılır: store kuyruğu yerinde değiştirmez).
-let savedQueue: QueueItem[] | null = null;
-let savedUid = "";
-let savedDiscovery = false;
-function persistPlaybackState(force = false) {
-  const st = usePlayerStore.getState();
-  const c = st.current;
-  if (!c) return;
-  const now = Date.now();
-  if (!force && now - lastStateSave < 5000) return;
-  lastStateSave = now;
-
-  // Cihazlar arası devam: bu cihazın durumunu senkronlanan tabloya yaz
-  // (kendi içinde 15 sn throttle'lı). Zorunlu kayıt (oynat/duraklat/atla/
-  // parça değişimi) throttle'ı DELER ve hızlı gönderilir: telefon kumandası
-  // konumu ve durumu bu satırdan okuyor, yoksa 20 sn'ye kadar geride kalıyordu.
-  void publishNowPlaying(c, st.positionMs, st.status === "playing", force);
-
-  const isDiscovery =
-    st.radioActive && st.radioPlaylistId === DISCOVERY_ID && st.queue.length > 0;
-  const win = queueWindow(st.queue, st.queueIndex);
-  // ⭐ Kuyruk yalnız DEĞİŞİNCE yazılır; akan konum ayrı ve küçük bir kayıttır
-  // (eskiden tüm kuyruk 5 saniyede bir yeniden yazılıyordu).
-  const settings = useSettingsStore.getState();
-  if (st.queue !== savedQueue || c.uid !== savedUid || isDiscovery !== savedDiscovery) {
-    savedQueue = st.queue;
-    savedUid = c.uid;
-    savedDiscovery = isDiscovery;
-    const payload = isDiscovery
-      ? JSON.stringify({
-          mode: "discovery",
-          queue: win.queue,
-          queueIndex: win.index,
-          seedArtists: st.discoverySeedArtists,
-          filters: st.discoveryFilters,
-          positionMs: st.positionMs,
-        })
-      : JSON.stringify({
-          track: {
-            id: c.id,
-            source: c.source,
-            sourceId: c.sourceId,
-            title: c.title,
-            artist: c.artist,
-            album: c.album,
-            thumbnail: c.thumbnail,
-            durationMs: c.durationMs,
-          },
-          positionMs: st.positionMs,
-        });
-    void settings.update("resumeState", payload);
-  }
-  void settings.update(
-    "resumePosition",
-    JSON.stringify({ id: c.id, ms: Math.floor(st.positionMs) })
-  );
-
-  // ⭐ Aynı durumu BULUTA da yaz (lib/deviceQueue.ts). resumeState cihaza özel
-  // kalır (settings senkronlanmıyor); cihazlar arası devam bu tablodan gelir.
-  void publishDeviceQueue(
-    isDiscovery ? "discovery" : "normal",
-    win.queue,
-    win.index,
-    st.positionMs,
-    isDiscovery ? null : st.radioPlaylistId ?? c.playlistId ?? null,
-    st.discoveryFilters,
-    st.discoverySeedArtists,
-    force
-  );
-}
-
-// Sıradaki parçaları arka planda indir/hazırla → hızlı arka arkaya geçişler de
-// anlık olur. 3 önden hazırlanır (zaten cache'tekiler yt-dlp bile çağırmaz).
-/**
- * ⭐ ADRES ISITMA — sıradaki şarkıların indirme adreslerini ÖNDEN çöz.
- *
- * ÖLÇÜM (2026-08-19): bir şarkının hazır olması ~3.3 sn ve bunun 2.45 sn'si
- * ADRES ÇÖZÜMÜ; indirmenin kendisi 0.8 sn. Yani hızlanmanın asıl kaldıracı
- * paralel indirme değil, adresi önceden çözmüş olmak. Dosya indirmek pahalı
- * olduğu için yalnız 2 şarkı prefetch edilir; adres çözümü ucuz ve toplu
- * yapılabildiği için 8 şarkı ısıtılır.
- *
- * ⚠️ prefetchNext'e bağlı BIRAKILAMAZ: o yalnız şarkı yüklenirken çalışır.
- * Uygulama duraklatılmış açıldığında kuyruk hazırdır ama hiç ısıtılmazdı →
- * kullanıcı play'e bastığında yine 2.5 sn beklerdi.
- */
-export function prewarmQueueUrls(): void {
-  if (!isTauri()) return;
-  if (!useSettingsStore.getState().prefetchEnabled) return;
-  const { queue, queueIndex } = usePlayerStore.getState();
-  const ids = queue
-    .slice(Math.max(0, queueIndex), queueIndex + 9)
-    .map((i) => i.sourceId)
-    .filter(Boolean);
-  if (ids.length === 0) return;
-  invoke("prewarm_urls", {
-    sourceIds: ids,
-    cookiesBrowser: useSettingsStore.getState().cookiesBrowser,
-  }).catch(() => {});
-}
 
 // Crossfade süresi (ms). 0 = kapalı. Ayarlar → Çalma.
 function crossfadeMs(): number {
@@ -665,337 +358,8 @@ function crossfadeMs(): number {
 // yüklemede sıfırlanır (aksi hâlde tick akışında defalarca next() çağrılırdı).
 let crossfadeArmed = false;
 
-// Ağa göre önerilen tampon (native_dl::health). 60 sn'de bir tazelenir.
-let dynamicBuffer = 5;
-let bufferCheckedAt = 0;
-function refreshBufferSize(): void {
-  if (!isTauri()) return;
-  const now = Date.now();
-  if (now - bufferCheckedAt < 60_000) return;
-  bufferCheckedAt = now;
-  invoke<{ mbps: number; failRate: number; buffer: number }>("download_health")
-    .then((h) => {
-      if (h.buffer >= 1 && h.buffer <= 12) dynamicBuffer = h.buffer;
-    })
-    .catch(() => {});
-}
-
-/** Kuyruk değişti ama çalan şarkı aynı → yalnız hazırlığı tazele. */
-function scheduleLoadPrefetchOnly(): void {
-  prewarmQueueUrls();
-  setTimeout(() => prefetchNext(), 300);
-}
-
-function prefetchNext() {
-  if (!isTauri()) return;
-  if (!useSettingsStore.getState().prefetchEnabled) return;
-  const { queue, queueIndex } = usePlayerStore.getState();
-  prewarmQueueUrls();
-
-  // ⭐ AKILLI TAMPON (v1.8.2): sabit sayı yerine AĞA GÖRE.
-  // Rust tarafı son 20 indirmenin hızını ve başarı oranını ölçüyor
-  // (native_dl::health): bağlantı yavaş/kopuyorsa tampon 8'e çıkar (müzik
-  // durmasın), hızlı ve sorunsuzsa 3'e iner (boşuna veri/disk harcanmasın).
-  // Sağlık sorgusu ucuz ama her şarkıda gerekmiyor → 60 sn'de bir tazelenir.
-  refreshBufferSize();
-  // Ambiyans ekranında yalnız SIRADAKİ hazırlanır: tasarruf, ama müzik kesilmez.
-  const bufferSize = useAppStore.getState().idle ? 1 : dynamicBuffer;
-
-  // ⭐ ÇEVRİMDIŞI TAMPON (v1.8.1): 2 → 5 şarkı.
-  // Neden artık güvenli: adresler önden çözülüyor (prewarm) ve indirmeyi
-  // kendi indiricimiz yapıyor → şarkı başına yt-dlp süreci başlatılmıyor.
-  // Eskiden 3 paralel hazırlık YouTube hız sınırını tetikliyordu; darboğaz
-  // ortadan kalkınca tamponu büyütmek ağ koptuğunda/YouTube tıkandığında
-  // müziğin devam etmesini sağlıyor. İstekler Rust tarafında sıraya giriyor
-  // (dl_semaphore), yani 5 istek aynı anda ağa çıkmıyor.
-  for (let i = 1; i <= bufferSize; i++) {
-    const item = queue[queueIndex + i];
-    if (!item) break;
-    if (item.source === "local") continue;
-    void prepareItem(item).then((kept) => {
-      // Sıradaki birkaç parça ÇALMADAN ölçülsün: kazanç başlarken hazır olur.
-      if (kept && i <= MEASURE_AHEAD && useSettingsStore.getState().normalizeVolume) {
-        void premeasure(item.id, item.sourceId);
-      }
-    });
-  }
-}
-const MEASURE_AHEAD = 2;
-
-/**
- * Sıradaki parçayı indirir; tarzlı listenin ÖNERİSİYSE sesinden denetler ve
- * tarza uymuyorsa çalmadan sıradan çıkarır (lib/styleGate.ts). Elle eklenene,
- * listenin kendi şarkısına ve çalan parçaya dokunulmaz.
- * @returns parça sırada kaldı mı
- */
-async function prepareItem(item: QueueItem): Promise<boolean> {
-  try {
-    await invoke("prefetch_audio", {
-      sourceId: item.sourceId,
-      cookiesBrowser: useSettingsStore.getState().cookiesBrowser,
-    });
-  } catch {
-    return true; // indirilemedi: çalma yolu kendi çözümünü arar
-  }
-  if (!item.isRecommendation || item.userQueued) return true;
-  if (await passesStyle(item.playlistId, item)) return true;
-  let removed = false;
-  usePlayerStore.setState((s) => {
-    const at = s.queue.findIndex((q) => q.uid === item.uid);
-    if (at <= s.queueIndex) return {}; // çalıyor, çaldı ya da artık yok
-    removed = true;
-    return { queue: s.queue.filter((q) => q.uid !== item.uid) };
-  });
-  if (!removed) return true;
-  console.info("[resonance] öneri listenin tarzına uymadı, çalmadan atlandı");
-  prefetchNext(); // boşalan yere kayan parça da hazırlansın
-  topUpQueue();
-  return false;
-}
-
-
-// ⭐ YANLIŞ TUŞ / GEZİNME GÜRÜLTÜSÜ FİLTRESİ
-//
-// Problem: kullanıcı sevmediği şarkıyı geçmek için "sonraki"ye basacakken
-// yanlışlıkla "önceki"ye basıyor. Eski kod bunu ölçüsüzce sinyale çeviriyordu:
-//  • geçilen şarkı 1-2 sn çalmış görünüyordu → recommender'da <5sn = −0.35 ceza,
-//  • geri dönülen (SEVDİĞİ) şarkı da 1-2 sn çalıp yine −0.35 yiyordu,
-//  • üstüne öneriyse `skippedRecIds`'e giriyordu.
-// Yani tek yanlış tuş İKİ şarkıya birden haksız ceza yazıyordu.
-//
-// Kural: "önceki" ve "sıradan atla" bir YARGIY DEĞİL, GEZİNMEDİR. Kısa süreli
-// gezinme çıkışları hiç kaydedilmez (ne olumlu ne olumsuz). Uzun dinlemeden
-// sonra geri basmak gerçek bir dinlemedir → normal kaydedilir.
-// Çalma HATASI (indirilemedi / bozuk dosya) kullanıcının yargısı DEĞİLDİR:
-// şarkının çoğu dinlenmediyse hiçbir şey yazılmaz (bkz. recordOutgoing).
-const NAV_NOISE_MS = 10_000; // bu sürenin altında gezinme = gürültü
-const CORRECTION_MS = 8_000; // "önceki"den sonra bu süre içindeki "sonraki" = düzeltme
-let lastPrevAt = 0;
-
-function recordOutgoing(s: PlayerState, reason: ExitReason) {
-  if (!s.current) return;
-  if (reason === "error" && s.positionMs < s.durationMs * 0.5) return;
-  const short = s.positionMs < NAV_NOISE_MS;
-  // Yanlışlıkla geri basıp hemen ileri basarak düzeltme: o "sonraki" de
-  // gezinmedir, kullanıcının o şarkıyı beğenmediği anlamına GELMEZ.
-  const correcting =
-    reason === "next" && Date.now() - lastPrevAt < CORRECTION_MS;
-  const navigating = reason === "prev" || reason === "jump" || correcting;
-
-  if (navigating && short) return; // sinyal yazma — yanlış tuş sayılır
-
-  // Filtreli Keşfet dinlemesi işaretlenir: genel zevk profiline tam
-  // ağırlıkla girmesin (v1.9.7, bkz. tasteCore.ts playWeight).
-  const filtered =
-    s.radioActive &&
-    s.radioPlaylistId === DISCOVERY_ID &&
-    s.discoveryFilters.length > 0;
-  // ⭐ LİSTE PROFİLİ: dinleme hangi listede olduysa o listeye yazılır (liste
-  // kendi zevkini buradan türetir). Genel zevke: kendi şarkın hiç, öneriye
-  // tepkin sayılır; öneri mi olduğu da bu yüzden yazılır.
-  const listId = isRealPlaylist(s.current.playlistId)
-    ? s.current.playlistId
-    : null;
-  const isolated = !!listId && getPlaylistStyle(listId).isolate;
-  // Haftalık Keşif de öneridir: liste gibi çalınır ama şarkıları motor seçti.
-  const isRec = !!s.current.isRecommendation || s.current.playlistId === WEEKLY_ID;
-  const otherList =
-    !isRec && !!s.current.playlistId && s.current.playlistId !== DISCOVERY_ID;
-  recordPlay(
-    s.current,
-    s.positionMs,
-    filtered || isolated ? "filter" : otherList ? "list" : null,
-    listId,
-    { isRec, seedArtist: s.current.seedArtist }
-  );
-  if (listId) invalidatePlaylistTaste(listId);
-
-  // ⭐ OTURUM MODU: bu tarzı ne kadar dinledin? (lib/mood.ts)
-  // Gezinme gürültüsü yukarıda elendiği için buraya yalnız gerçek dinlemeler
-  // ve gerçek atlamalar düşer — mod profili yanlış tuştan bozulmaz.
-  if (reason === "error") {
-    // hata kaynaklı geçiş — tarzı cezalandırma
-  } else if (!isolated && s.current.isRecommendation && s.durationMs > 0) {
-    // Yalıtılmış liste dinlemesi Keşfet'in oturum modunu kaydırmasın.
-    noteListen(s.current.seedArtist, s.positionMs / s.durationMs);
-  }
-
-  // Ceza YALNIZ gerçek atlamada (kullanıcı bilerek "sonraki" dedi).
-  if (
-    !navigating &&
-    reason === "next" &&
-    s.current.isRecommendation &&
-    s.positionMs < Math.min(20_000, s.durationMs * 0.3)
-  ) {
-    const skipped = new Set(s.skippedRecIds);
-    skipped.add(s.current.id);
-    usePlayerStore.setState({ skippedRecIds: skipped });
-  }
-}
-
-// Bu oturumda önerilen tüm parça id'leri — aynı şarkının tekrar tekrar
-// önerilmesini engeller (kullanıcı "sürekli aynı şeyler geliyor" demişti).
-const recommendedThisSession = new Set<string>();
-// Aynı şarkının FARKLI kaydı/versiyonu (başka sanatçıdan, slowed+reverb vb.)
-// farklı ID taşır → ID dışlaması yetmez. Önerilen şarkıların "adı çekirdeği"
-// burada tutulur ve her öneri isteğine geçirilir (partiler arası tekrar engeli).
-const recommendedCoresThisSession = new Set<string>();
-
-// Öneri isteklerine geçilecek çekirdek dışlama kümesi: bu oturumda önerilenler
-// + hâlihazırda kuyrukta olanlar.
-function buildExcludeCores(): Set<string> {
-  const cores = new Set<string>(recommendedCoresThisSession);
-  for (const it of usePlayerStore.getState().queue) {
-    cores.add(songCore(it.title, it.artist));
-  }
-  return cores;
-}
-
-// Kabul edilen önerileri oturum hafızasına (id + çekirdek) işle.
-// Bir öneri partisini hangi sanatçıların radyoları getirdi (benzersiz).
-function seedArtistsOf(recs: Recommendation[]): string[] {
-  return [...new Set(recs.map((r) => r.seedArtist).filter(Boolean) as string[])];
-}
-
-function rememberRecs(recs: Recommendation[]) {
-  for (const r of recs) {
-    recommendedThisSession.add(r.id);
-    recommendedCoresThisSession.add(songCore(r.title, r.artist));
-  }
-}
-
-// --- Keşif prewarm: açılışta (ve her keşif başlangıcından sonra) arka planda bir
-// öneri partisi hazırlanır ve ilk şarkı indirilir; böylece Keşfet'e basınca
-// ANINDA başlar. Kayıt YAPILMAZ (record:false) — kullanılmadan "harcanmasın";
-// kullanılınca recordRecommended ile kaydedilir. ---
-let discoveryPrewarm: Recommendation[] | null = null;
-let prewarming = false;
-export async function prewarmDiscovery() {
-  if (prewarming || discoveryPrewarm || !isTauri()) return;
-  const s = useSettingsStore.getState();
-  if (!s.recEnabled || (!s.recYouTube && !s.recLibrary)) return;
-  prewarming = true;
-  try {
-    const recs = await getRecommendations({
-      playlistId: DISCOVERY_ID,
-      filters: usePlayerStore.getState().discoveryFilters,
-      lockedSeedArtist:
-        usePlayerStore.getState().lockedSeedArtist ?? undefined,
-      excludeIds: new Set(recommendedThisSession),
-      excludeCores: buildExcludeCores(),
-      limit: 20,
-      useYouTube: s.recYouTube,
-      useLibrary: s.recLibrary,
-      halfLifeDays: s.karmaHalfLifeDays,
-      record: false, // kullanılana kadar geçmişe yazma
-    });
-    if (recs.length > 0) {
-      discoveryPrewarm = recs;
-      // İlk şarkıyı indirmeye başla → buton anında tepki versin.
-      if (s.prefetchEnabled) {
-        invoke("prefetch_audio", {
-          sourceId: recs[0].sourceId,
-          cookiesBrowser: s.cookiesBrowser,
-        }).catch(() => {});
-      }
-    }
-  } catch (e) {
-    console.error("[resonance] keşif prewarm başarısız:", e);
-  } finally {
-    prewarming = false;
-  }
-}
-
-// Radyo/keşifte sırada hep bu kadar (yaklaşık) şarkı yüklü tutulur; altına
-// inince hemen tamamlanır.
-const TARGET_QUEUE_AHEAD = 20;
-
-// Radyo uzun oturumda tükenmesin: kuyruk sonuna yaklaşınca arka planda yeni
-// öneri çekip ekler (sonsuz radyo). Ekran koruyucu aktifken çalışmaz.
-let feeding: Promise<number> | null = null;
 /** Kuyruk bitti ve besleme bekleniyor (yeniden deneme bunu tekrarlar). */
 let waitingForFeed = false;
-const FEED_TIMEOUT_MS = 40_000;
-
-/**
- * Kuyruğu önerilerle uzatır; kaç parça eklendiğini döndürür. Aynı anda tek
- * besleme çalışır: süren varsa yeni çağrı ONUN sonucunu bekler (eskiden sessizce
- * dönüyordu ve "bitince çal" isteği kayboluyordu).
- *
- * @param relaxed tekrar engelleri gevşetilir (tarz ve filtre AYNI kalır).
- */
-function feedQueue(relaxed = false): Promise<number> {
-  if (feeding) return feeding;
-  const timeout = new Promise<number>((r) => setTimeout(() => r(0), FEED_TIMEOUT_MS));
-  const task = Promise.race([addRecommendations(relaxed), timeout])
-    .catch((e) => {
-      console.error("[resonance] radyo beslenemedi:", e);
-      return 0;
-    })
-    .finally(() => {
-      feeding = null;
-    });
-  feeding = task;
-  return task;
-}
-
-async function addRecommendations(relaxed: boolean): Promise<number> {
-  if (!isTauri()) return 0;
-  const st = usePlayerStore.getState();
-  if (!st.radioActive || !st.radioPlaylistId) return 0;
-  const s = useSettingsStore.getState();
-  if (!s.recEnabled || (!s.recYouTube && !s.recLibrary)) return 0;
-  const playlistId = st.radioPlaylistId;
-  const discovery = playlistId === DISCOVERY_ID;
-  // Sıradaki (upcoming) şarkı sayısı hep TARGET_QUEUE_AHEAD (~20) tutulsun:
-  // eksiği kadar öneri çek.
-  const upcoming = st.queue.length - st.queueIndex - 1;
-  const needed = Math.max(TARGET_QUEUE_AHEAD - upcoming, 6);
-  const exclude = new Set<string>([
-    ...st.queue.map((i) => i.id),
-    ...st.skippedRecIds,
-    ...(relaxed ? [] : recommendedThisSession),
-  ]);
-  const recs = await recommendFor({
-    playlistId,
-    // Keşfet'te besleme de AYNI filtreyle devam etmeli; yoksa kuyruk
-    // ilerledikçe seçtiğin tür sessizce kaybolurdu.
-    filters: discovery ? st.discoveryFilters : undefined,
-    lockedSeedArtist:
-      discovery && !relaxed ? st.lockedSeedArtist ?? undefined : undefined,
-    excludeIds: exclude,
-    excludeCores: relaxed ? new Set<string>() : buildExcludeCores(),
-    limit: needed,
-    useYouTube: s.recYouTube,
-    useLibrary: s.recLibrary,
-    halfLifeDays: s.karmaHalfLifeDays,
-  });
-  const now = usePlayerStore.getState();
-  if (recs.length === 0) return 0;
-  // Bu arada başka bir şey açıldıysa sonuç ona ait değildir.
-  if (!now.radioActive || now.radioPlaylistId !== playlistId) return 0;
-  rememberRecs(recs);
-  const items = spreadByArtist(recs).map((r) => toRecItem(r, playlistId));
-  usePlayerStore.setState((state) => ({ queue: [...state.queue, ...items] }));
-  prefetchNext();
-  return items.length;
-}
-
-/** Kuyruk azaldıysa arka planda tamamla. */
-function topUpQueue(): void {
-  const { queue, queueIndex, radioActive } = usePlayerStore.getState();
-  if (radioActive && queue.length - queueIndex - 1 < TARGET_QUEUE_AHEAD) void feedQueue();
-}
-
-/** Kuyruk sonunda beslenecek bağlam: çalan liste, yoksa Keşfet. */
-function activateRadio(): void {
-  const st = usePlayerStore.getState();
-  if (st.radioActive && st.radioPlaylistId) return;
-  usePlayerStore.setState({
-    radioActive: true,
-    radioPlaylistId: st.current?.playlistId ?? DISCOVERY_ID,
-  });
-}
 
 /**
  * Kuyruk bitti: kademeleri sırayla dene ve ilk bulduğunu çal. Kullanıcı bu
@@ -1031,11 +395,6 @@ async function feedAndPlay(): Promise<void> {
   await recover();
 }
 
-/**
- * Kuyruğu karıştırır; `keepIndex >= 0` ise o öğe YERİNDE kalır ve yalnız
- * SONRASI karıştırılır (çalan şarkı kesilmesin diye). Fisher-Yates —
- * `sort(() => Math.random() - 0.5)` düzgün dağıtmaz.
- */
 /** Karışığa girmeden önceki kuyruk sırası (öğe uid'leri) — kapanınca dönülür. */
 let preShuffleOrder: string[] | null = null;
 
@@ -1048,22 +407,6 @@ function rememberPlayMode(): void {
   );
 }
 
-function reshuffleQueue<T extends { userQueued?: boolean }>(
-  queue: T[],
-  keepIndex: number
-): T[] {
-  const head = keepIndex >= 0 ? queue.slice(0, keepIndex + 1) : [];
-  const rest = keepIndex >= 0 ? queue.slice(keepIndex + 1) : [...queue];
-  // Elle sıraya eklenenler karışmaz, çalanın hemen ardında kalır (Spotify).
-  const pinned = rest.filter((i) => i.userQueued);
-  const tail = rest.filter((i) => !i.userQueued);
-  for (let i = tail.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [tail[i], tail[j]] = [tail[j], tail[i]];
-  }
-  return [...head, ...pinned, ...tail];
-}
-
 /**
  * Henüz çalınmamış, kullanıcının ELLE sıraya eklediği parçalar.
  * ⭐ Kuyruğu baştan kuran her yol (yeni liste çal, yeni keşif, başka tarz,
@@ -1074,13 +417,6 @@ function pendingUserQueued(): QueueItem[] {
   const st = usePlayerStore.getState();
   return st.queue.slice(st.queueIndex + 1).filter((i) => i.userQueued);
 }
-function withPending(items: QueueItem[], idx: number, pending: QueueItem[]): QueueItem[] {
-  if (pending.length === 0) return items;
-  const ids = new Set(pending.map((p) => p.uid));
-  const rest = items.filter((i) => !ids.has(i.uid));
-  return [...rest.slice(0, idx + 1), ...pending, ...rest.slice(idx + 1)];
-}
-
 /**
  * "Sıradakine ekle" (next) / "Sıraya ekle" (end).
  * next: çalanın HEMEN ardı. end: elle eklenenlerin sonu — listenin geri
@@ -1309,8 +645,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({ discovering: true, status: "loading" });
     try {
       // Prewarm hazırsa anında kullan; değilse taze çek.
-      let recs = discoveryPrewarm;
-      discoveryPrewarm = null;
+      let recs = takePrewarm();
       if (!recs) {
         recs = await getRecommendations({
           playlistId: DISCOVERY_ID,
@@ -1387,12 +722,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   // Tarz kilidi değişince hazır prewarm partisi ESKİ tarzla kurulmuş olur.
   setLockedSeedArtist: (artist) => {
     set({ lockedSeedArtist: artist ? artist.toLowerCase() : null });
-    discoveryPrewarm = null;
+    dropPrewarm();
   },
 
   setDiscoveryFilters: (ids) => {
     set({ discoveryFilters: ids });
-    discoveryPrewarm = null;
+    dropPrewarm();
   },
 
   // "Bu tarzı beğenmedim" → sırayı at, BAŞKA sanatçıların radyolarından yeni
@@ -1732,7 +1067,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
     // Düzeltme penceresini başlat: hemen ardından "sonraki"ye basılırsa bu bir
     // yanlış-tuş düzeltmesidir, beğenmeme değil (bkz. recordOutgoing).
-    lastPrevAt = Date.now();
+    notePrev();
     recordOutgoing(get(), "prev");
     const prevIdx = queueIndex - 1 < 0 ? 0 : queueIndex - 1;
     const item = queue[prevIdx];
@@ -2105,23 +1440,3 @@ export async function initPlayer() {
   }
 
 }
-
-// --- OS medya oturumu (macOS Now Playing / Windows SMTC) ---
-// Kilit ekranı/Control Center'da şarkı bilgisini gösterir ve medya tuşlarının
-// asıl kaynağıdır (bkz. src-tauri/src/media_controls.rs — global hotkey yetmiyordu).
-function syncMediaSession(item: QueueItem | null, status: PlaybackStatus) {
-  if (!isTauri()) return;
-  if (item) {
-    invoke("media_set_metadata", {
-      title: item.title,
-      artist: item.artist,
-      album: item.album ?? "",
-      artUrl: item.thumbnail ?? "",
-    }).catch(() => {});
-  }
-  invoke("media_set_playback", {
-    playing: status === "playing",
-    stopped: !item || status === "idle",
-  }).catch(() => {});
-}
-
