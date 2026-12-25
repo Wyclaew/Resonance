@@ -9,6 +9,7 @@ mod media_controls;
 mod spotify;
 mod native_dl;
 mod net_fetch;
+mod output;
 mod tray;
 mod version_match;
 mod ytdlp;
@@ -502,6 +503,7 @@ pub fn run() {
             commands::audio_stop,
             commands::audio_seek,
             commands::audio_set_volume,
+            commands::audio_set_gain,
             commands::audio_set_eq,
             commands::update_ytdlp,
             commands::read_log,

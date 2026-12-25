@@ -16,7 +16,8 @@ use rodio::cpal::{self, SupportedStreamConfig};
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
 use tauri::{AppHandle, Emitter};
 
-use crate::eq::{EqShared, EqSource};
+use crate::eq::EqShared;
+use crate::output::{OutputSource, SharedGain};
 
 /// Müzik için kabul edilebilir en düşük örnekleme hızı.
 const MIN_MUSIC_RATE: u32 = 44100;
@@ -137,6 +138,11 @@ pub enum AudioCmd {
         path: PathBuf,
         duration_ms: u64,
         track_id: String,
+        /// Frontend'in yükleme numarası; tick ve bitiş olaylarında geri verilir.
+        /// Yeni parça inerken eskisinin bitişi yeni seçimi ATLATMASIN diye.
+        load_id: u64,
+        /// Parçanın ses eşitleme kazancı — ilk örnekten itibaren geçerli.
+        gain: f32,
         start_ms: u64, // kaldığın yerden devam için başlangıç pozisyonu (0 = baştan)
         /// ⭐ CROSSFADE: >0 ise yeni parça sessizden açılır ve ÖNCEKİ parça
         /// durdurulmak yerine aynı sürede kısılarak söner (iki sink birlikte).
@@ -156,7 +162,10 @@ pub enum AudioCmd {
     Play,
     Pause,
     Stop,
+    /// Kullanıcının sesi: 0..1, ses yükseltici açıksa 2'ye kadar.
     SetVolume(f32),
+    /// Çalan parçanın eşitleme kazancı (ayar çalarken değişirse).
+    SetGain(f32),
     Seek(u64),
 }
 
@@ -165,6 +174,9 @@ pub struct Shared {
     pub position_ms: AtomicU64,
     pub duration_ms: AtomicU64,
     pub playing: AtomicBool,
+    /// ⭐ ÇALMAK İSTENİYOR MU? Kullanıcının son sözü. Yükleme ya da kopan akışı
+    /// kurtarma, kullanıcı bu arada duraklattıysa müziği BAŞLATMAZ.
+    pub want_play: AtomicBool,
     pub track_id: Mutex<Option<String>>,
 }
 
@@ -177,6 +189,13 @@ pub struct AudioHandle {
 
 impl AudioHandle {
     pub fn send(&self, cmd: AudioCmd) {
+        match cmd {
+            AudioCmd::Play => self.shared.want_play.store(true, Ordering::SeqCst),
+            AudioCmd::Pause | AudioCmd::Stop => {
+                self.shared.want_play.store(false, Ordering::SeqCst)
+            }
+            _ => {}
+        }
         if let Ok(tx) = self.tx.lock() {
             let _ = tx.send(cmd);
         }
@@ -188,6 +207,26 @@ struct Tick {
     position_ms: u64,
     duration_ms: u64,
     playing: bool,
+    paused: bool,
+    load_id: u64,
+}
+
+/// Frontend'e giden çalma hatası.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackError {
+    pub message: String,
+    pub load_id: u64,
+}
+
+pub fn emit_error(app: &AppHandle, load_id: u64, message: impl Into<String>) {
+    let _ = app.emit(
+        "playback-error",
+        PlaybackError {
+            message: message.into(),
+            load_id,
+        },
+    );
 }
 
 /// Ses thread'ini başlatır ve kontrol handle'ı döndürür.
@@ -224,8 +263,13 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
         }
         std::thread::sleep(Duration::from_millis(1500));
     };
+    // Kullanıcı sesinin 1'e kadarı sink'te, üstü (yükseltme) kaynağın içinde
+    // sınırlayıcıdan ÖNCE uygulanır; yoksa kırpılırdı.
     let mut volume = 0.9f32;
-    sink.set_volume(volume);
+    let mut track_gain = 1.0f32;
+    let mut gain = SharedGain::new(1.0);
+    let mut load_id = 0u64;
+    sink.set_volume(volume.min(1.0));
     // ⚠️ Uyarı AÇILIŞTA yayınlanamaz: ses thread'i frontend dinleyicilerinden
     // ÖNCE ayağa kalkıyor, olay boşa giderdi. İlk parça yüklenirken yayınlanır.
     let mut warned_poor = false;
@@ -246,6 +290,8 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
                     path,
                     duration_ms,
                     track_id,
+                    load_id: new_load,
+                    gain: new_gain,
                     start_ms,
                     fade_ms,
                     stream_failed: failed_flag,
@@ -302,23 +348,23 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
                                 }
                                 None => {
                                     log::error!("ses çıkışı kullanılamıyor");
-                                    let _ = app.emit(
-                                        "playback-error",
-                                        "ses çıkışı kullanılamıyor".to_string(),
-                                    );
+                                    emit_error(&app, new_load, "ses çıkışı kullanılamıyor");
                                     ended_emitted = true;
                                     continue;
                                 }
                             }
                         }
                     };
+                    track_gain = new_gain;
+                    gain = SharedGain::new(track_gain * volume.max(1.0));
+                    load_id = new_load;
                     if fade_ms > 0 && !sink.empty() {
                         let old = std::mem::replace(&mut sink, fresh);
                         fading.push(Fading {
                             sink: old,
                             t0: Instant::now(),
                             dur_ms: fade_ms,
-                            from_vol: volume,
+                            from_vol: volume.min(1.0),
                         });
                         fade_in = Some((Instant::now(), fade_ms));
                         sink.set_volume(0.0);
@@ -326,7 +372,7 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
                         sink.stop();
                         sink = fresh;
                         fade_in = None;
-                        sink.set_volume(volume);
+                        sink.set_volume(volume.min(1.0));
                     }
                     // Çözümlemeyi yakala: bozuk/desteklenmeyen bir dosya
                     // panikleyip tüm ses motorunu öldürmesin.
@@ -334,13 +380,17 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
                         || -> anyhow::Result<()> {
                             match &growing {
                                 // Yazımı süren dosya → bekleyen okuyucu.
-                                // ⭐ EQ her iki yolu da sarar (crossfade'in iki sink'i
-                                // de aynı paylaşılan ayarı okur).
-                                Some(done) => sink.append(EqSource::new(
+                                // ⭐ EQ, kazanç ve sınırlayıcı her iki yolu da sarar.
+                                Some(done) => sink.append(OutputSource::new(
                                     open_growing(&path, done.clone())?,
                                     eq.clone(),
+                                    gain.clone(),
                                 )),
-                                None => sink.append(EqSource::new(open_source(&path)?, eq.clone())),
+                                None => sink.append(OutputSource::new(
+                                    open_source(&path)?,
+                                    eq.clone(),
+                                    gain.clone(),
+                                )),
                             }
                             Ok(())
                         },
@@ -351,7 +401,12 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
                             if start_ms > 0 {
                                 let _ = sink.try_seek(Duration::from_millis(start_ms));
                             }
-                            sink.play();
+                            // Yükleme sürerken duraklatıldıysa duraklatılmış başla.
+                            if shared.want_play.load(Ordering::SeqCst) {
+                                sink.play();
+                            } else {
+                                sink.pause();
+                            }
                             stream_failed = failed_flag.clone();
                             shared.duration_ms.store(duration_ms, Ordering::Relaxed);
                             shared.position_ms.store(start_ms, Ordering::Relaxed);
@@ -365,14 +420,15 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
                             // Boş sink'in sahte 'track-ended' yaymasını önle:
                             // atlamayı frontend zaten playback-error ile yapar.
                             ended_emitted = true;
-                            let _ = app.emit("playback-error", e.to_string());
+                            emit_error(&app, new_load, e.to_string());
                         }
                         Err(_) => {
                             log::error!("çözümleme paniği {path:?}");
                             ended_emitted = true;
-                            let _ = app.emit(
-                                "playback-error",
-                                "ses çözümlenemedi (desteklenmeyen format)".to_string(),
+                            emit_error(
+                                &app,
+                                new_load,
+                                "ses çözümlenemedi (desteklenmeyen format)",
                             );
                         }
                     }
@@ -388,8 +444,13 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
                     ended_emitted = true;
                 }
                 AudioCmd::SetVolume(v) => {
-                    volume = v.clamp(0.0, 1.0);
-                    sink.set_volume(volume);
+                    volume = if v.is_finite() { v.clamp(0.0, 2.0) } else { volume };
+                    sink.set_volume(volume.min(1.0));
+                    gain.set(track_gain * volume.max(1.0));
+                }
+                AudioCmd::SetGain(g) => {
+                    track_gain = g;
+                    gain.set(track_gain * volume.max(1.0));
                 }
                 AudioCmd::Seek(ms) => {
                     let _ = sink.try_seek(Duration::from_millis(ms));
@@ -399,7 +460,8 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
 
         let pos = sink.get_pos().as_millis() as u64;
         let empty = sink.empty();
-        let playing = !sink.is_paused() && !empty;
+        let paused = sink.is_paused();
+        let playing = !paused && !empty;
         shared.position_ms.store(pos, Ordering::Relaxed);
         shared.playing.store(playing, Ordering::Relaxed);
 
@@ -421,7 +483,7 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
             .unwrap_or(false);
         if empty && !ended_emitted && !stream_broken && has_track {
             ended_emitted = true;
-            let _ = app.emit("track-ended", ());
+            let _ = app.emit("track-ended", load_id);
         }
 
         if last_tick.elapsed() >= Duration::from_millis(250) {
@@ -432,6 +494,8 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
                     position_ms: pos,
                     duration_ms: shared.duration_ms.load(Ordering::Relaxed),
                     playing,
+                    paused: paused && !empty,
+                    load_id,
                 },
             );
         }
@@ -453,10 +517,10 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Shared>, app: AppHandle, eq: A
         if let Some((t0, dur)) = fade_in {
             let p = t0.elapsed().as_millis() as f32 / dur.max(1) as f32;
             if p >= 1.0 {
-                sink.set_volume(volume);
+                sink.set_volume(volume.min(1.0));
                 fade_in = None;
             } else {
-                sink.set_volume(volume * p);
+                sink.set_volume(volume.min(1.0) * p);
             }
         }
 

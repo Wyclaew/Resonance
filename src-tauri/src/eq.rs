@@ -2,24 +2,20 @@
 //
 // Tasarım:
 //  • Ayarlar `EqShared` içinde (Arc) durur; UI komutu yazar, her ses kaynağı
-//    (`EqSource`) bir NESİL sayacını okur. Sayaç değişmediyse kilit/hesap YOK
+//    (`output::OutputSource`) bir NESİL sayacını okur. Sayaç değişmediyse kilit/hesap YOK
 //    → akış başına maliyet bir atomik okuma. Katsayılar yalnız ayar değişince
 //    ve (nadiren) örnekleme hızı değişince yeniden hesaplanır.
 //  • ⭐ TAM BYPASS: kapalıysa ya da tüm kazançlar 0 ise örnekler olduğu gibi
 //    geçer (biquad çalışmaz, sıfır DSP).
 //  • ⭐ HEADROOM: bant toplamının tepe kazancı (+dB) ölçülüp preamp'tan
-//    DÜŞÜLÜR → bas artırınca kırpılmaz. Üstüne son güvence olarak yumuşak
-//    sınırlayıcı (yalnız ±0.95 üstünde devreye girer).
+//    DÜŞÜLÜR → bas artırınca kırpılmaz. Son güvence zincirin sonundaki tepe
+//    sınırlayıcıdır (output.rs).
 //  • Örnekleme hızı kaynaktan okunur (44.1/48 kHz değişir); hız değişirse
 //    katsayılar yeniden hesaplanır. Seek'te filtre durumu sıfırlanır (tık yok).
 
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
-use rodio::source::SeekError;
-use rodio::Source;
 
 pub const BANDS: usize = 5;
 /// Bant merkez/köşe frekansları: alçak raf, 3 tepe, yüksek raf.
@@ -31,10 +27,6 @@ pub const MAX_DB: f32 = 12.0;
 const EPS_DB: f64 = 0.01;
 /// En fazla desteklenen kanal sayısı (filtre durumu kanal başına).
 const MAX_CH: usize = 8;
-/// Nesil/hız kontrolü her bu kadar örnekte bir yapılır (~10-20 ms).
-const CHECK_EVERY: u32 = 1024;
-/// Yumuşak sınırlayıcının diz noktası.
-const LIMIT_KNEE: f64 = 0.95;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EqParams {
@@ -203,7 +195,6 @@ pub struct EqProcessor {
     plan: Plan,
     state: [[State; BANDS]; MAX_CH],
     ch: usize,
-    since_check: u32,
 }
 
 impl EqProcessor {
@@ -216,7 +207,6 @@ impl EqProcessor {
             plan: Plan { bands: vec![], gain: 1.0, active: false },
             state: [[State::default(); BANDS]; MAX_CH],
             ch: 0,
-            since_check: 0,
         };
         p.refresh(rate, channels, true);
         p
@@ -229,9 +219,6 @@ impl EqProcessor {
         if !force && gen == self.seen_gen && rate == self.rate && ch == self.channels {
             return;
         }
-        if ch != self.channels {
-            self.ch = 0;
-        }
         self.seen_gen = gen;
         self.rate = rate;
         self.channels = ch;
@@ -243,6 +230,7 @@ impl EqProcessor {
 
     pub fn reset(&mut self) {
         self.state = [[State::default(); BANDS]; MAX_CH];
+        self.ch = 0;
     }
 
     #[cfg(test)]
@@ -267,68 +255,7 @@ impl EqProcessor {
             v = y;
         }
         v *= self.plan.gain;
-        // Yumuşak sınırlayıcı: yalnız diz noktasının üstünde.
-        let a = v.abs();
-        if a > LIMIT_KNEE {
-            let room = 1.0 - LIMIT_KNEE;
-            v = v.signum() * (LIMIT_KNEE + room * ((a - LIMIT_KNEE) / room).tanh());
-        }
         v as f32
-    }
-}
-
-/// rodio kaynağını saran EQ. Çıktı f32.
-pub struct EqSource<S: Source<Item = i16>> {
-    inner: S,
-    proc: EqProcessor,
-}
-
-impl<S: Source<Item = i16>> EqSource<S> {
-    pub fn new(inner: S, shared: Arc<EqShared>) -> Self {
-        let proc = EqProcessor::new(shared, inner.sample_rate(), inner.channels());
-        Self { inner, proc }
-    }
-}
-
-impl<S: Source<Item = i16>> Iterator for EqSource<S> {
-    type Item = f32;
-
-    #[inline]
-    fn next(&mut self) -> Option<f32> {
-        let s = self.inner.next()?;
-        if self.proc.since_check == 0 {
-            self.proc.refresh(self.inner.sample_rate(), self.inner.channels(), false);
-            self.proc.since_check = CHECK_EVERY;
-        }
-        self.proc.since_check -= 1;
-        // i16 → [-1, 1) (rodio Sample::to_f32 ile aynı ölçek).
-        Some(self.proc.process(s as f32 / 32768.0))
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.inner.size_hint()
-    }
-}
-
-impl<S: Source<Item = i16>> Source for EqSource<S> {
-    fn current_frame_len(&self) -> Option<usize> {
-        self.inner.current_frame_len()
-    }
-    fn channels(&self) -> u16 {
-        self.inner.channels()
-    }
-    fn sample_rate(&self) -> u32 {
-        self.inner.sample_rate()
-    }
-    fn total_duration(&self) -> Option<Duration> {
-        self.inner.total_duration()
-    }
-    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        self.inner.try_seek(pos)?;
-        // Sıçramadan sonra eski örneklerin kalıntısı tık yapmasın.
-        self.proc.reset();
-        self.proc.ch = 0;
-        Ok(())
     }
 }
 
@@ -431,19 +358,6 @@ mod tests {
             assert!(finite);
             let want = total_db(&pr, f, rate as f64);
             assert!((db - want).abs() < 0.1, "f={f} got {db} want {want}");
-        }
-    }
-
-    #[test]
-    fn extreme_settings_never_nan_or_clip_hard() {
-        let pr = EqParams { enabled: true, preamp_db: 12.0, gains_db: [12.0; BANDS] };
-        let sh = Arc::new(EqShared::default());
-        sh.set(pr);
-        let mut p = EqProcessor::new(sh, 44100, 2);
-        for i in 0..44100 {
-            let x = (0.99 * (i as f32 * 0.05).sin()).clamp(-1.0, 1.0);
-            let y = p.process(x);
-            assert!(y.is_finite() && y.abs() <= 1.0 + 1e-6);
         }
     }
 

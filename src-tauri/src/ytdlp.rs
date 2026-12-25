@@ -733,6 +733,7 @@ fn urlencode(s: &str) -> String {
 }
 
 pub fn music_radio(video_id: &str, limit: u32) -> anyhow::Result<Vec<SearchResult>> {
+    require_video_id(video_id)?;
     let url =
         format!("https://music.youtube.com/watch?v={video_id}&list=RDAMVM{video_id}");
     let end = limit.clamp(1, 100).to_string();
@@ -807,14 +808,53 @@ pub struct PlaylistMeta {
 }
 
 /// Bir YouTube / YouTube Music çalma listesi URL'inden başlık + şarkıları çıkarır.
+/// ⛔ GÜVENLİK: video kimliği dosya adına ve adrese giriyor. Kimlik paylaşım
+/// kodundan ya da senkrondan da gelebilir; `../` taşıyan bir değer önbellek
+/// klasörünün dışına çıkardı. YouTube kimlikleri yalnız bu karakterleri taşır.
+pub fn is_valid_video_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn require_video_id(id: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(is_valid_video_id(id), "geçersiz video kimliği");
+    Ok(())
+}
+
+/// Yapıştırılan liste adresini doğrular: yalnız `https`. Protokolsüz ya da
+/// `http` yapıştırılan YouTube adresi `https`e çevrilir.
+fn playlist_url(input: &str) -> anyhow::Result<String> {
+    let raw = input.trim();
+    let full = if let Some(rest) = raw.strip_prefix("http://") {
+        format!("https://{rest}")
+    } else if raw.starts_with("https://") {
+        raw.to_string()
+    } else if !raw.starts_with('-') && !raw.contains("://") && raw.contains('.') {
+        format!("https://{raw}")
+    } else {
+        anyhow::bail!("Geçersiz bağlantı");
+    };
+    let url = reqwest::Url::parse(&full).map_err(|_| anyhow::anyhow!("Geçersiz bağlantı"))?;
+    anyhow::ensure!(
+        url.scheme() == "https" && url.host_str().is_some(),
+        "Geçersiz bağlantı"
+    );
+    Ok(url.into())
+}
+
 pub fn playlist_meta(url: &str, cookies: Option<&str>) -> anyhow::Result<PlaylistMeta> {
+    let url = playlist_url(url)?;
     let out = run_yt_dlp(
         &[
             "--flat-playlist",
             "--dump-single-json",
             "--no-warnings",
             "--ignore-errors",
-            url,
+            // ⛔ `--` ŞART: sonrası seçenek olarak yorumlanmaz (`--exec` gibi).
+            "--",
+            &url,
         ],
         cookies,
     )?;
@@ -878,6 +918,7 @@ pub fn stream_audio(
     video_id: &str,
     cookies: Option<&str>,
 ) -> anyhow::Result<native_dl::StreamHandle> {
+    require_video_id(video_id)?;
     std::fs::create_dir_all(cache_dir)?;
     let low = audio_quality() == "low";
 
@@ -1528,7 +1569,7 @@ pub fn prewarm_urls(video_ids: &[String], cookies: Option<&str>) {
     // defalarca yt-dlp çalıştırılırdı (her tur ~16 sn boşa iş).
     let pending: Vec<&String> = video_ids
         .iter()
-        .filter(|v| native_dl::cached_source(v).is_none())
+        .filter(|v| is_valid_video_id(v) && native_dl::cached_source(v).is_none())
         .collect();
     if pending.is_empty() {
         return;
@@ -1784,6 +1825,7 @@ pub fn ensure_audio(
     video_id: &str,
     cookies: Option<&str>,
 ) -> anyhow::Result<PathBuf> {
+    require_video_id(video_id)?;
     std::fs::create_dir_all(cache_dir)?;
     if let Some(p) = find_cached(cache_dir, video_id) {
         return Ok(p);
@@ -2177,6 +2219,9 @@ pub fn is_cached_file(cache_dir: &Path, video_id: &str) -> bool {
 }
 
 fn find_cached(cache_dir: &Path, video_id: &str) -> Option<PathBuf> {
+    if !is_valid_video_id(video_id) {
+        return None;
+    }
     // aac önce: yeni standart biçimimiz (mp3 eski indirmeler için).
     let exts = ["aac", "mp3", "m4a", "opus", "ogg", "flac", "wav", "webm"];
     for ext in exts {
@@ -2315,5 +2360,35 @@ mod version_age_tests {
         assert_eq!(super::version_age_days("2026.08.19.2"), Some(today.saturating_sub(20_684)));
         assert!(super::version_age_days("garbage").is_none());
         assert!(super::version_age_days("2026.13.01").is_none());
+    }
+}
+
+#[cfg(test)]
+mod input_guard_tests {
+    use super::*;
+
+    #[test]
+    fn video_ids_cannot_leave_the_cache_folder() {
+        for ok in ["dQw4w9WgXcQ", "_-aB3", "a"] {
+            assert!(is_valid_video_id(ok), "{ok}");
+        }
+        for bad in ["", "../x", "a/b", "a\\b", "a.b", "/etc/passwd", "ğ"] {
+            assert!(!is_valid_video_id(bad), "{bad}");
+        }
+        assert!(ensure_audio(Path::new("/nonexistent"), "../../x", None).is_err());
+    }
+
+    #[test]
+    fn playlist_url_rejects_options_and_other_schemes() {
+        for bad in ["--exec=touch /tmp/x", "-o x", "file:///etc/passwd", "ftp://a.b/c", "", "merhaba"] {
+            assert!(playlist_url(bad).is_err(), "{bad}");
+        }
+        for ok in [
+            "https://www.youtube.com/playlist?list=PL1",
+            "http://youtube.com/playlist?list=PL1",
+            " music.youtube.com/playlist?list=PL1 ",
+        ] {
+            assert!(playlist_url(ok).unwrap().starts_with("https://"), "{ok}");
+        }
     }
 }

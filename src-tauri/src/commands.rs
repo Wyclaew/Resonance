@@ -29,6 +29,16 @@ pub struct PlayInput {
     /// Crossfade süresi (ms). 0 = anında geçiş (varsayılan davranış).
     #[serde(default)]
     pub fade_ms: u64,
+    /// Yükleme numarası (bkz. AudioCmd::Load).
+    #[serde(default)]
+    pub load_id: u64,
+    /// Ses eşitleme kazancı (lineer). Verilmezse düzeltme yok.
+    #[serde(default = "unity_gain")]
+    pub gain: f32,
+}
+
+fn unity_gain() -> f32 {
+    1.0
 }
 
 fn audio_cache_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
@@ -624,6 +634,9 @@ pub async fn play_track(
     cookies_browser: Option<String>,
 ) -> Result<(), String> {
     let my_gen = PLAY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    // Kullanıcı çalmak istedi. Yükleme bitmeden duraklatırsa `audio_pause`
+    // bunu geri çevirir ve parça duraklatılmış açılır.
+    audio.shared.want_play.store(true, Ordering::SeqCst);
     let _ = app.emit("playback-loading", &input.track_id);
 
     let cache = audio_cache_dir(&app).map_err(|e| e.to_string())?;
@@ -646,6 +659,8 @@ pub async fn play_track(
             path,
             duration_ms: input.duration_ms,
             track_id: input.track_id,
+            load_id: input.load_id,
+            gain: input.gain,
             start_ms: input.resume_ms,
             fade_ms: input.fade_ms,
             stream_failed: None,
@@ -698,6 +713,8 @@ pub async fn play_track(
         let cookies_w = cookies.clone();
         let track_w = input.track_id.clone();
         let dur_w = input.duration_ms;
+        let load_w = input.load_id;
+        let gain_w = input.gain;
         let cache_w = cache.clone();
         tauri::async_runtime::spawn(async move {
             // Akışın bitmesini bekle (tamamlandı ya da koptu).
@@ -728,7 +745,9 @@ pub async fn play_track(
             })
             .await;
             let Ok(Ok(path)) = full else {
-                let _ = app_w.emit("playback-error", "akış kurtarılamadı".to_string());
+                if PLAY_GEN.load(Ordering::SeqCst) == my_gen {
+                    crate::audio::emit_error(&app_w, load_w, "akış kurtarılamadı");
+                }
                 return;
             };
             if PLAY_GEN.load(Ordering::SeqCst) != my_gen {
@@ -744,6 +763,8 @@ pub async fn play_track(
                     path,
                     duration_ms: dur_w,
                     track_id: track_w,
+                    load_id: load_w,
+                    gain: gain_w,
                     start_ms: pos,
                     fade_ms: 0,
                     stream_failed: None,
@@ -756,6 +777,8 @@ pub async fn play_track(
             path: h.path,
             duration_ms: input.duration_ms,
             track_id: input.track_id,
+            load_id: input.load_id,
+            gain: input.gain,
             start_ms: 0,
             fade_ms: input.fade_ms,
             // Kopma bayrağı motora da verilir: yarım dosyanın sonu "bitti"
@@ -822,6 +845,8 @@ pub async fn play_track(
         path,
         duration_ms: input.duration_ms,
         track_id: input.track_id,
+        load_id: input.load_id,
+        gain: input.gain,
         start_ms: input.resume_ms,
         fade_ms: input.fade_ms,
         stream_failed: None,
@@ -893,6 +918,9 @@ pub fn delete_audio(app: AppHandle, source_id: String) -> bool {
     let Ok(dir) = audio_cache_dir(&app) else {
         return false;
     };
+    if !ytdlp::is_valid_video_id(&source_id) {
+        return false;
+    }
     let mut removed = false;
     for ext in ["aac", "mp3", "m4a", "opus", "ogg", "flac", "wav", "webm"] {
         let p = dir.join(format!("{source_id}.{ext}"));
@@ -1142,14 +1170,8 @@ pub async fn restore_backup(app: AppHandle, path: String) -> Result<(), String> 
 #[tauri::command]
 pub fn is_cached(app: AppHandle, source_id: String) -> bool {
     audio_cache_dir(&app)
-        .ok()
-        .and_then(|dir| {
-            ["aac", "mp3", "m4a", "opus", "ogg", "flac", "wav", "webm"]
-                .iter()
-                .map(|ext| dir.join(format!("{source_id}.{ext}")))
-                .find(|p| p.exists())
-        })
-        .is_some()
+        .map(|dir| ytdlp::is_cached_file(&dir, &source_id))
+        .unwrap_or(false)
 }
 
 /// İndirme zincirini baştan sona test eder ve okunabilir bir rapor döndürür
@@ -1263,6 +1285,12 @@ pub fn audio_seek(audio: State<'_, AudioHandle>, ms: u64) {
 #[tauri::command]
 pub fn audio_set_volume(audio: State<'_, AudioHandle>, volume: f32) {
     audio.send(AudioCmd::SetVolume(volume));
+}
+
+/// Çalan parçanın eşitleme kazancı (ayar çalarken açılıp kapatılınca).
+#[tauri::command]
+pub fn audio_set_gain(audio: State<'_, AudioHandle>, gain: f32) {
+    audio.send(AudioCmd::SetGain(gain));
 }
 
 /// Ekolayzer ayarını ses motoruna iter (cihaza özel; senkronlanmaz).
