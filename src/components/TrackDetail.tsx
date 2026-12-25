@@ -37,7 +37,7 @@ export default function TrackDetail({
 
   const maxHour = st ? Math.max(1, ...st.byHour) : 1;
   const fmtDate = (ms: number | null) =>
-    ms ? new Date(ms).toLocaleDateString() : "—";
+    ms ? new Date(ms).toLocaleDateString(document.documentElement.lang) : "—";
 
   return (
     <div

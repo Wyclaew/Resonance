@@ -285,7 +285,7 @@ function LocalImport() {
         return;
       }
       const name = t("import.localListName", {
-        date: new Date().toLocaleDateString(),
+        date: new Date().toLocaleDateString(document.documentElement.lang),
       });
       const id = await importLocalToPlaylist(name, tracks, (done, total) =>
         setProgress({ done, total })

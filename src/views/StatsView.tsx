@@ -94,7 +94,7 @@ export default function StatsView() {
         setByHour(arr);
         setRecent(
           rec.map((r) => ({
-            day: new Date(r.at).toLocaleDateString(),
+            day: new Date(r.at).toLocaleDateString(document.documentElement.lang),
             title: r.title,
             artist: r.artist,
             at: r.at,
@@ -227,7 +227,7 @@ export default function StatsView() {
                         </div>
                       </div>
                       <span className="shrink-0 text-xs tabular-nums text-faint">
-                        {new Date(it.at).toLocaleTimeString([], {
+                        {new Date(it.at).toLocaleTimeString(document.documentElement.lang, {
                           hour: "2-digit",
                           minute: "2-digit",
                         })}

@@ -138,7 +138,7 @@ export default function WrappedView() {
                 Resonance · {label}
               </p>
               <p className="mt-6 text-6xl font-semibold tabular-nums">
-                {minutes.toLocaleString()}
+                {minutes.toLocaleString(document.documentElement.lang)}
               </p>
               <p className="mt-1 text-sm text-muted">{t("wrapped.minutes")}</p>
               <p className="mx-auto mt-5 max-w-sm text-sm leading-relaxed text-muted">

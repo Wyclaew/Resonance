@@ -124,7 +124,7 @@ export default function DiscoverView() {
         .map((f) => t(f!.labelKey))
         .join(" · ");
       const name = `${t("discover.savedName")} — ${
-        label || new Date().toLocaleDateString()
+        label || new Date().toLocaleDateString(document.documentElement.lang)
       }`;
       const { added } = await savePlaylistFromTracks(name, queue);
       await refreshPlaylists();

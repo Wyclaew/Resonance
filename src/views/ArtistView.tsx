@@ -182,7 +182,7 @@ export default function ArtistView({ artist }: { artist: string }) {
               ? t("artist.historyBody", {
                   plays: totals.plays,
                   total: formatMs(totals.ms),
-                  first: new Date(totals.first).toLocaleDateString(),
+                  first: new Date(totals.first).toLocaleDateString(document.documentElement.lang),
                 })
               : t("artist.noHistory")}
           </p>

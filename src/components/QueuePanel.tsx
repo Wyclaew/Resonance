@@ -46,7 +46,7 @@ export default function QueuePanel() {
     try {
       const name = `${t(
         inDiscovery ? "discover.savedName" : "queue.title"
-      )} — ${new Date().toLocaleDateString()}`;
+      )} — ${new Date().toLocaleDateString(document.documentElement.lang)}`;
       const { added } = await savePlaylistFromTracks(name, queue);
       await refreshPlaylists();
       toast(t("discover.saveQueueDone", { count: added, name }), "success");

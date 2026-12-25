@@ -55,7 +55,7 @@ import {
 
 function fmtTime(ms: number | null): string {
   if (!ms) return "—";
-  return new Date(ms).toLocaleTimeString([], {
+  return new Date(ms).toLocaleTimeString(document.documentElement.lang, {
     hour: "2-digit",
     minute: "2-digit",
   });

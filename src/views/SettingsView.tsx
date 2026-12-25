@@ -263,7 +263,7 @@ function ProblemLog() {
               </span>
               <span className="shrink-0 text-[11px] tabular-nums text-faint">
                 {p.count > 1 && `×${p.count} · `}
-                {new Date(p.at).toLocaleTimeString([], {
+                {new Date(p.at).toLocaleTimeString(document.documentElement.lang, {
                   hour: "2-digit",
                   minute: "2-digit",
                 })}

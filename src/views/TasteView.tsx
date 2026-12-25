@@ -242,7 +242,7 @@ export default function TasteView() {
                         return (
                           <div
                             key={w.start}
-                            title={`${new Date(w.start).toLocaleDateString()} — %${Math.round(
+                            title={`${new Date(w.start).toLocaleDateString(document.documentElement.lang)} — %${Math.round(
                               pct * 100
                             )} (${w.accepted}/${w.shown})`}
                             className="flex-1 rounded-t bg-accent/70 transition-all hover:bg-accent"
