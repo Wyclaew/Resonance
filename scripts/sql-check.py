@@ -28,6 +28,9 @@ ALLOW = [
     ("src/lib/deviceQueue.ts", "SELECT updated_at FROM device_queue WHERE device_id = $1"),
     # Açık olan listenin adı, kimliğiyle okunur.
     ("src/lib/playlistRadio.ts", "SELECT name FROM playlists WHERE id = $1"),
+    # Eski dinleme, liste sonradan silinmiş olsa da o listenin tarzıyla yorumlanır.
+    ("src/lib/acceptance.ts", "SELECT p.style_json FROM playlists p WHERE p.id = r.playlist_id"),
+    ("src/lib/tasteCore.ts", "LEFT JOIN playlists p ON p.id = h.playlist_id"),
 ]
 
 SQL_START = re.compile(

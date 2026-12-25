@@ -3,6 +3,7 @@ import { X, Loader2, Music4, Minus, Plus } from "lucide-react";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useT } from "../lib/i18n";
 import { useAppStore } from "../store/useAppStore";
+import { motionOn, useMotion } from "../lib/motion";
 import {
   fetchLyrics,
   loadLyricsOffset,
@@ -36,7 +37,9 @@ function findActive(lines: LrcLine[], posMs: number): number {
  */
 function useSmoothPosition(): number {
   const positionMs = usePlayerStore((s) => s.positionMs);
-  const playing = usePlayerStore((s) => s.status === "playing");
+  const motion = useMotion();
+  // Hareket kapalıyken 250 ms'lik tick yeter: satır yine doğru yerde değişir.
+  const playing = usePlayerStore((s) => s.status === "playing") && motion;
   const [smooth, setSmooth] = useState(positionMs);
   const anchor = useRef({ pos: positionMs, at: 0 });
 
@@ -89,7 +92,11 @@ const LyricRow = memo(function LyricRow({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (active) ref.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (!active) return;
+    ref.current?.scrollIntoView({
+      block: "center",
+      behavior: motionOn() ? "smooth" : "auto",
+    });
   }, [active]);
   return (
     <div

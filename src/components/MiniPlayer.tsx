@@ -21,6 +21,9 @@ import {
   AppWindow,
 } from "lucide-react";
 import { formatMs } from "../lib/format";
+import { applyLook, parseLook } from "../lib/look";
+import { setPowerSave, useMotion } from "../lib/motion";
+import { snapVolume } from "../lib/volume";
 import { cooldownRemaining, displayKarma } from "../lib/karma";
 import { useT, type Lang, type TrKey } from "../lib/i18n";
 import { useSettingsStore } from "../store/useSettingsStore";
@@ -64,6 +67,7 @@ const takeFocus = () => {
 
 export default function MiniPlayer() {
   const t = useT();
+  const motion = useMotion();
   const [st, setSt] = useState<MiniState | null>(null);
   const [pos, setPos] = useState(0);
   const [dur, setDur] = useState(0);
@@ -152,6 +156,8 @@ export default function MiniPlayer() {
         else root.removeAttribute("data-theme");
         if (e.payload.accent)
           root.style.setProperty("--color-accent", e.payload.accent);
+        applyLook(parseLook(e.payload.look));
+        setPowerSave(e.payload.powerSave);
         // Şarkı değiştiyse süre bilgisi tick gelene kadar eskimesin.
         if (!e.payload.title) {
           setDur(0);
@@ -180,7 +186,7 @@ export default function MiniPlayer() {
 
   // Yumuşak ilerleme: çalarken ~30 fps, tick'ten en fazla 400 ms ileri tahmin.
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || !motion) return;
     let raf = 0;
     let last = 0;
     const step = (now: number) => {
@@ -192,7 +198,7 @@ export default function MiniPlayer() {
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [playing]);
+  }, [playing, motion]);
 
   // ── Pencere: boy değişimi + konumun hatırlanması ──────────────────────────
   const applySize = useCallback(async (next: boolean) => {
@@ -262,7 +268,7 @@ export default function MiniPlayer() {
           send({ action: "seek", ms: Math.max(0, pos - 5000) });
           break;
         case "ArrowUp":
-          send({ action: "volume", value: Math.min(1, (st?.volume ?? 1) + 0.05) });
+          send({ action: "volume", value: Math.min(st?.volumeMax ?? 1, (st?.volume ?? 1) + 0.05) });
           break;
         case "ArrowDown":
           send({ action: "volume", value: Math.max(0, (st?.volume ?? 0) - 0.05) });
@@ -283,7 +289,7 @@ export default function MiniPlayer() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pos, dur, st?.volume]);
+  }, [pos, dur, st?.volume, st?.volumeMax]);
 
   // ── İlerleme çubuğu: tıkla + sürükle ──────────────────────────────────────
   const ratioFromEvent = (clientX: number): number => {
@@ -309,10 +315,11 @@ export default function MiniPlayer() {
     setSeekMs(null);
   };
 
-  const shownPos = seekMs ?? (playing ? Math.min(smoothPos, dur || smoothPos) : pos);
+  const shownPos = seekMs ?? (playing && motion ? Math.min(smoothPos, dur || smoothPos) : pos);
   const pct = dur > 0 ? Math.min(100, (shownPos / dur) * 100) : 0;
   const loading = st?.status === "loading";
   const vol = volDrag ?? st?.volume ?? 1;
+  const volMax = st?.volumeMax ?? 1;
   const muted = st?.muted ?? false;
   const hasTrack = Boolean(st?.title);
 
@@ -341,7 +348,7 @@ export default function MiniPlayer() {
   const onWheel = (e: React.WheelEvent) => {
     if (!hasTrack) return;
     const step = Math.max(-0.08, Math.min(0.08, -e.deltaY / 1500));
-    const v = Math.max(0, Math.min(1, volRef.current + step));
+    const v = Math.max(0, Math.min(volMax, volRef.current + step));
     volRef.current = v;
     setVolDrag(v);
     send({ action: "volume", value: v });
@@ -619,16 +626,18 @@ export default function MiniPlayer() {
               <input
                 type="range"
                 min={0}
-                max={1}
+                max={volMax}
                 step={0.01}
                 value={muted ? 0 : vol}
                 onChange={(e) => {
-                  const v = Number(e.target.value);
+                  const v = snapVolume(Number(e.target.value), volMax);
                   setVolDrag(v);
                   send({ action: "volume", value: v });
                 }}
                 onPointerUp={() => setVolDrag(null)}
-                style={{ accentColor: "var(--color-accent)" }}
+                style={{
+                  accentColor: vol > 1 ? "var(--color-down)" : "var(--color-accent)",
+                }}
                 className="h-1 w-16 cursor-pointer"
               />
             </div>

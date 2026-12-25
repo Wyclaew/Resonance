@@ -27,6 +27,12 @@ export interface MiniState {
   theme: string;
   accent: string;
   lang: string;
+  /** Görünüm kimliği (lib/look.ts). */
+  look: string;
+  /** Güç tasarrufu açıksa mini de kımıldamaz. */
+  powerSave: boolean;
+  /** Sesin üst sınırı: 1, ses yükseltici açıkken 2. */
+  volumeMax: number;
   /** Çalan parçanın (decay'li) karması; oy verilemiyorsa 0. */
   karma: number;
   /** Parçaya son oyun zamanı (cooldown hesabı için, epoch ms). */

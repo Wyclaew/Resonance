@@ -893,6 +893,14 @@ const tr = {
   "settings.eqVocal": "Vokal",
   "settings.eqLoudness": "Loudness",
   "settings.eqCustom": "Özel",
+  "look.title": "Görünüm",
+  "look.plain": "Sade",
+  "look.vinyl": "Plak",
+  "look.phosphor": "Fosfor",
+  "look.aurora": "Kutup",
+  "look.print": "Baskı",
+  "motion.powerSave": "Güç tasarrufu",
+  "volume.boost": "Ses yükseltici",
 } as const;
 
 export type TrKey = keyof typeof tr;
@@ -1747,6 +1755,14 @@ const en: Record<TrKey, string> = {
   "settings.eqVocal": "Vocal",
   "settings.eqLoudness": "Loudness",
   "settings.eqCustom": "Custom",
+  "look.title": "Look",
+  "look.plain": "Plain",
+  "look.vinyl": "Vinyl",
+  "look.phosphor": "Phosphor",
+  "look.aurora": "Aurora",
+  "look.print": "Print",
+  "motion.powerSave": "Power saving",
+  "volume.boost": "Volume booster",
 };
 
 const DICTS: Record<Lang, Record<TrKey, string>> = { tr, en };

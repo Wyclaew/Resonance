@@ -3,6 +3,9 @@ import { useT } from "../lib/i18n";
 import Logo from "./Logo";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { formatMs } from "../lib/format";
+import { parseLook } from "../lib/look";
+import { useSettingsStore } from "../store/useSettingsStore";
+import LookBackdrop from "./LookBackdrop";
 
 // Ambiyans / ekran koruyucu — uzun süre etkileşim olmayınca devreye girer.
 // Yalnızca çalan şarkıyı sade biçimde gösterir; herhangi bir hareket/tuş ile
@@ -10,12 +13,14 @@ import { formatMs } from "../lib/format";
 export default function Screensaver() {
   const t = useT();
   const current = usePlayerStore((s) => s.current);
+  const look = useSettingsStore((s) => parseLook(s.look));
   const positionMs = usePlayerStore((s) => s.positionMs);
   const durationMs = usePlayerStore((s) => s.durationMs);
   const pct = durationMs > 0 ? (positionMs / durationMs) * 100 : 0;
 
   return (
     <div className="fixed inset-0 z-[100] flex select-none flex-col items-center justify-center gap-7 bg-bg animate-fade-in">
+      <LookBackdrop look={look} />
       {current ? (
         <>
           <div className="grid h-64 w-64 place-items-center overflow-hidden rounded-3xl bg-surface-3 text-faint shadow-2xl shadow-black/50 ring-1 ring-white/10">

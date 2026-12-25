@@ -1,3 +1,4 @@
+import LookSettings from "../components/AppearanceSettings";
 import { useState, useEffect, useRef } from "react";
 import {
   Play,
@@ -1270,7 +1271,10 @@ export default function SettingsView() {
           ) : active === "integrations" ? (
             <IntegrationsSettings />
           ) : active === "appearance" ? (
-            <AppearanceSettings />
+            <>
+              <LookSettings />
+              <AppearanceSettings />
+            </>
           ) : active === "algorithm" ? (
             <AlgorithmSettings />
           ) : active === "data" ? (

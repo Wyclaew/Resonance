@@ -24,6 +24,7 @@ use rodio::source::SeekError;
 use rodio::Source;
 
 use crate::eq::{EqProcessor, EqShared};
+use crate::levels::{Levels, Meter};
 
 const MAX_CH: usize = 8;
 type Frame = [f32; MAX_CH];
@@ -162,6 +163,8 @@ pub struct OutputSource<S: Source<Item = i16>> {
     current_gain: f32,
     gain_step: f32,
     limiter: Limiter,
+    /// Görseller için canlı seviye; sinyale dokunmaz.
+    meter: Option<Meter>,
     rate: u32,
     channels: usize,
     out: Frame,
@@ -181,6 +184,7 @@ impl<S: Source<Item = i16>> OutputSource<S> {
             gain,
             gain_step: gain_step(rate),
             limiter: Limiter::new(rate),
+            meter: None,
             rate,
             channels,
             out: [0.0; MAX_CH],
@@ -189,6 +193,12 @@ impl<S: Source<Item = i16>> OutputSource<S> {
             ended: false,
             inner,
         }
+    }
+
+    /// Çıkıştaki sesin seviyesini `levels`'a yazdırır.
+    pub fn with_levels(mut self, levels: Arc<Levels>) -> Self {
+        self.meter = Some(Meter::new(levels, self.rate));
+        self
     }
 
     /// Çözümleyici PANİKLERSE (bozuk dosya) parça biter, uygulama yaşar.
@@ -214,6 +224,12 @@ impl<S: Source<Item = i16>> OutputSource<S> {
             self.channels = channels;
             self.limiter = Limiter::new(rate);
             self.gain_step = gain_step(rate);
+            if let Some(m) = self.meter.as_mut() {
+                m.reset(rate);
+            }
+        }
+        if let Some(m) = self.meter.as_mut() {
+            m.refresh(rate);
         }
         self.eq.refresh(rate, ch, false);
     }
@@ -265,6 +281,9 @@ impl<S: Source<Item = i16>> Iterator for OutputSource<S> {
     fn next(&mut self) -> Option<f32> {
         if self.out_pos >= self.channels {
             self.out = self.next_frame()?;
+            if let Some(m) = self.meter.as_mut() {
+                m.push(&self.out[..self.channels]);
+            }
             self.out_pos = 0;
         }
         let s = self.out[self.out_pos];
@@ -305,6 +324,9 @@ impl<S: Source<Item = i16>> Source for OutputSource<S> {
         // Sıçramadan sonra eski örneklerin kalıntısı tık yapmasın.
         self.eq.reset();
         self.limiter = Limiter::new(self.rate);
+        if let Some(m) = self.meter.as_mut() {
+            m.reset(self.rate);
+        }
         self.out_pos = self.channels;
         self.ended = false;
         Ok(())
@@ -372,6 +394,17 @@ mod tests {
         let got: Vec<f32> = chain(src, 1.0).collect();
         assert_eq!(got.len(), want.len());
         assert!(got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+
+    #[test]
+    fn metering_does_not_touch_the_signal() {
+        use std::sync::atomic::AtomicBool;
+        let plain: Vec<f32> = chain(sine(0.98, 5000, 2), 1.0).collect();
+        let levels = Levels::new(Arc::new(AtomicBool::new(true)));
+        let metered: Vec<f32> =
+            chain(sine(0.98, 5000, 2), 1.0).with_levels(levels.clone()).collect();
+        assert_eq!(plain, metered);
+        assert!(levels.read().rms > 0.5);
     }
 
     #[test]

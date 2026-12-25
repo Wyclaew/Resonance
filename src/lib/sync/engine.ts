@@ -68,6 +68,7 @@ type TableSpec = {
 // cihaza özel bir ayarı yanlışlıkla senkronlamak (ör. ses seviyesi, cihaz
 // kimliği) sessiz ve can sıkıcı hatalar üretir.
 export const SYNCED_SETTING_KEYS = new Set([
+  "appearance.look",
   "appearance.theme",
   "appearance.language",
   "appearance.accent",

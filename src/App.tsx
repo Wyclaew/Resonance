@@ -56,6 +56,11 @@ import { usePlaylistStore } from "./store/usePlaylistStore";
 import { useSettingsStore } from "./store/useSettingsStore";
 import { parseEq, pushEq } from "./lib/eq";
 import { useDocumentLang } from "./lib/useDocumentLang";
+import { setMotionBackgrounded, setPowerSave } from "./lib/motion";
+import { applyLook, parseLook, rememberFirstPaint } from "./lib/look";
+import { volumeCap } from "./lib/volume";
+import LookBackdrop from "./components/LookBackdrop";
+import Splash from "./components/Splash";
 import {
   saveMiniGeometry,
   toggleMiniPlayer,
@@ -239,6 +244,9 @@ async function emitMiniState(): Promise<void> {
       getComputedStyle(root).getPropertyValue("--color-accent").trim() ||
       s.accentColor,
     lang: s.language,
+    look: parseLook(s.look),
+    powerSave: s.powerSave,
+    volumeMax: volumeCap(),
     error: p.error ?? undefined,
     karma: miniKarmaCache && miniKarmaCache.id === c?.id ? miniKarmaCache.karma : 0,
     lastVoteAt:
@@ -286,6 +294,24 @@ function MainApp() {
     if (settingsReady) pushEq(parseEq(eqJson));
   }, [eqJson, settingsReady]);
   const theme = useSettingsStore((s) => s.theme);
+  const look = useSettingsStore((s) => parseLook(s.look));
+  const powerSave = useSettingsStore((s) => s.powerSave);
+  const volumeBoost = useSettingsStore((s) => s.volumeBoost);
+  // Ayar DB'den gelmeden yazma: hatırlanan değeri varsayılanla ezerdi.
+  useEffect(() => {
+    if (settingsReady) setPowerSave(powerSave);
+  }, [powerSave, settingsReady]);
+  useEffect(() => {
+    applyLook(look);
+    if (settingsReady) rememberFirstPaint({ look, theme, accentColor });
+  }, [look, theme, accentColor, settingsReady]);
+  // Yükseltici kapanınca ses %100'e iner (sessizdeyse sessiz kalır).
+  useEffect(() => {
+    const p = usePlayerStore.getState();
+    if (volumeBoost || p.volume <= 1) return;
+    p.setVolume(1);
+    if (p.muted) p.toggleMute();
+  }, [volumeBoost]);
   const lyricsOpen = useAppStore((s) => s.lyricsOpen);
   const queueOpen = useAppStore((s) => s.queueOpen);
   const commandOpen = useAppStore((s) => s.commandOpen);
@@ -326,11 +352,11 @@ function MainApp() {
   useEffect(() => {
     const onBlur = () => {
       setBackgrounded(true);
-      document.documentElement.classList.add("bg-throttle");
+      setMotionBackgrounded(true);
     };
     const onFocus = () => {
       setBackgrounded(false);
-      document.documentElement.classList.remove("bg-throttle");
+      setMotionBackgrounded(false);
     };
     window.addEventListener("blur", onBlur);
     window.addEventListener("focus", onFocus);
@@ -525,7 +551,7 @@ function MainApp() {
     // efektlerinden sonra, boyamadan önce çalışır.
     const id = requestAnimationFrame(() => void emitMiniState());
     return () => cancelAnimationFrame(id);
-  }, [miniDeps, miniTheme, miniAccent, miniLang]);
+  }, [miniDeps, miniTheme, miniAccent, miniLang, look, powerSave, volumeBoost]);
 
   // ⭐ OTOMATİK GÜNCELLEME (v1.9.2) — v1.9.8'de köşedeki küçük toast yerine
   // EKRANIN ORTASINDA pencere (`UpdateDialog`). Güncel olunmadıkça HER
@@ -563,7 +589,7 @@ function MainApp() {
     const obs = new MutationObserver(() => void emitMiniState());
     obs.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "style"],
+      attributeFilter: ["data-theme", "data-look", "style"],
     });
     return () => obs.disconnect();
   }, []);
@@ -673,14 +699,19 @@ function MainApp() {
   // efektinden ÖNCE çalışır, ilk render'da öznitelik daha yazılmamış olur
   // (açık temada vurgu koyulaşmadan kalırdı). Doğrudan ayardan hesapla.
   useEffect(() => {
-    const isLight =
-      theme === "light" ||
-      (theme === "system" &&
-        window.matchMedia("(prefers-color-scheme: light)").matches);
-    document.documentElement.style.setProperty(
-      "--color-accent",
-      isLight ? darken(accentColor, 0.62) : accentColor
-    );
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const apply = () => {
+      const isLight = theme === "light" || (theme === "system" && mq.matches);
+      document.documentElement.style.setProperty(
+        "--color-accent",
+        isLight ? darken(accentColor, 0.62) : accentColor
+      );
+    };
+    apply();
+    // Sistem açık/koyu geçince de: yoksa vurgu eski temanın tonunda kalıyordu.
+    if (theme !== "system") return;
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
   }, [accentColor, theme]);
 
   // Tema: koyu / açık / sistem. `data-theme` özniteliği index.css'teki
@@ -746,7 +777,7 @@ function MainApp() {
           break;
         case "ArrowUp":
           e.preventDefault();
-          p.setVolume(Math.min(1, p.volume + 0.05));
+          p.setVolume(p.volume + 0.05); // üst sınırı store bilir
           break;
         case "ArrowDown":
           e.preventDefault();
@@ -772,14 +803,15 @@ function MainApp() {
   }, []);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-bg text-text">
+    <div className="app-shell relative isolate flex h-screen w-screen flex-col overflow-hidden bg-bg text-text">
+      {!idle && <LookBackdrop look={look} />}
       {/* SÜRÜKLEME ŞERİDİ — başlık çubuğu gizli, pencere yalnız buradan taşınır.
           macOS: trafik ışıkları sol tarafta yüzer → sol 5rem boşluk (aşağıdaki
           paddingLeft) ışıklara tıklama buraya düşmesin diye. Windows: solda boşluk
           yok, SAĞDA kendi min/maks/kapat butonlarımız (WindowControls). */}
       <div
         data-tauri-drag-region
-        className="flex h-7 w-full shrink-0 items-stretch justify-end bg-bg"
+        className="app-top flex h-7 w-full shrink-0 items-stretch justify-end bg-bg"
         style={{ paddingLeft: isWindows ? 0 : "5rem" }}
       >
         <WindowControls />
@@ -794,9 +826,9 @@ function MainApp() {
           durum zustand'da olduğundan geri gelince kayıp olmaz. */}
       {!idle && (
         <>
-          <div className="flex min-h-0 flex-1">
+          <div className="app-body flex min-h-0 flex-1">
             <Sidebar />
-            <main className="relative min-w-0 flex-1 overflow-hidden bg-bg">
+            <main className="app-main relative min-w-0 flex-1 overflow-hidden bg-bg">
               <div
                 aria-hidden
                 className="ambient-glow pointer-events-none absolute inset-x-0 top-0 h-80"
@@ -827,6 +859,7 @@ function MainApp() {
       {idle && <Screensaver />}
       <Onboarding />
       <Toasts />
+      <Splash />
     </div>
   );
 }
