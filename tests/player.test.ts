@@ -1,0 +1,295 @@
+import { goOnline, net } from "./fakes/env";
+import assert from "node:assert/strict";
+import { beforeEach, mock, test } from "node:test";
+import { calls, countCalls, emitEvent, handlers, lastCall } from "./fakes/tauri";
+import { resetDb, rows, run } from "./fakes/sql";
+import { initPlayer, usePlayerStore as player } from "../src/store/usePlayerStore";
+import { useAppStore } from "../src/store/useAppStore";
+import { useSettingsStore } from "../src/store/useSettingsStore";
+import type { Track } from "../src/types";
+
+mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_800_000_000_000 });
+console.error = () => {};
+console.warn = () => {};
+
+const track = (n: number | string): Track => ({
+  id: `youtube:v${n}`,
+  source: "youtube",
+  sourceId: `v${n}`,
+  title: `Song ${n}`,
+  artist: `Artist ${n}`,
+  durationMs: 200_000,
+});
+const st = () => player.getState();
+
+/** Zamanı küçük adımlarla ilerletir; aradaki promise'ler de çözülür. */
+async function wait(ms: number): Promise<void> {
+  const step = 100;
+  for (let t = 0; t < ms; t += step) {
+    mock.timers.tick(step);
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+    await new Promise((r) => setImmediate(r));
+  }
+}
+const loadId = (): number => lastCall("play_track")?.input.loadId ?? -1;
+function tick(positionMs: number, over: object = {}): void {
+  emitEvent("playback-tick", {
+    position_ms: positionMs,
+    duration_ms: 200_000,
+    playing: true,
+    paused: false,
+    load_id: loadId(),
+    ...over,
+  });
+}
+async function finishTrack(): Promise<void> {
+  tick(199_000);
+  emitEvent("track-ended", loadId());
+  await wait(300);
+}
+
+await initPlayer();
+beforeEach(async () => {
+  st().pause();
+  await wait(1000);
+  resetDb();
+  net.onLine = true;
+  for (const k of Object.keys(handlers)) delete handlers[k];
+  useAppStore.setState({ idle: false });
+  useSettingsStore.setState({
+    queueEndBehavior: "recommend",
+    recEnabled: true,
+    recYouTube: true,
+    recLibrary: false,
+    crossfadeSeconds: 0,
+  });
+  player.setState({
+    queue: [],
+    queueIndex: -1,
+    current: null,
+    status: "idle",
+    repeat: "off",
+    shuffleMode: "off",
+    radioActive: false,
+    radioPlaylistId: null,
+    sleepAfterTrack: false,
+    skippedRecIds: new Set(),
+    error: null,
+  });
+  calls.length = 0;
+});
+
+let radioSerial = 0;
+/** Radyo her çağrıda yeni, "şarkı gibi" parçalar versin. */
+function radioWorks(): void {
+  handlers.music_radio = () =>
+    Array.from({ length: 30 }, () => track(`rec${radioSerial++}`));
+}
+function giveListeningHistory(): void {
+  for (let i = 0; i < 6; i++) {
+    run(
+      `INSERT INTO tracks (id, source, source_id, title, artist, duration_ms, added_at, updated_at)
+       VALUES (?, 'youtube', ?, ?, ?, 200000, 1, 1)`,
+      `youtube:h${i}`, `h${i}`, `Liked ${i}`, `Fav ${i}`
+    );
+    run(
+      `INSERT INTO votes (track_id, value, created_at, hour, dow, uid, updated_at)
+       VALUES (?, 1, ?, 1, 1, ?, 1)`,
+      `youtube:h${i}`, Date.now() - 1000, `vote${i}`
+    );
+  }
+}
+
+test("kuyruk bitince öneriyle sürer, 'loading'de kalmaz", async () => {
+  radioWorks();
+  giveListeningHistory();
+  st().playNow(track(1), [track(1)]);
+  await wait(400);
+  tick(1000);
+  await finishTrack();
+  await wait(2000);
+  assert.ok(st().queue.length > 1, "öneri eklenmedi");
+  assert.equal(st().queueIndex, 1);
+  assert.equal(lastCall("play_track").input.trackId, st().current!.id);
+});
+
+test("ambiyans ekranı açıkken de beslenir", async () => {
+  radioWorks();
+  giveListeningHistory();
+  useAppStore.setState({ idle: true });
+  st().playNow(track(1), [track(1)]);
+  await wait(400);
+  await finishTrack();
+  await wait(2000);
+  assert.equal(st().queueIndex, 1);
+});
+
+test("öneri yoksa listenin başına döner", async () => {
+  handlers.music_radio = () => [];
+  st().playNow(track(2), [track(1), track(2)], "list-1");
+  await wait(400);
+  await finishTrack();
+  await wait(90_000);
+  assert.equal(st().queueIndex, 0);
+  assert.equal(st().current!.id, "youtube:v1");
+});
+
+test("'kuyruk bitince dur' ayarı gerçekten durdurur", async () => {
+  useSettingsStore.setState({ queueEndBehavior: "stop" });
+  st().playNow(track(1), [track(1)]);
+  await wait(400);
+  await finishTrack();
+  await wait(5000);
+  assert.equal(st().status, "idle");
+  assert.equal(countCalls("play_track"), 1);
+});
+
+test("eski parçanın bitişi ve tick'i yeni seçimi atlatmaz", async () => {
+  st().playNow(track(1), [track(1), track(2), track(3)]);
+  await wait(400);
+  tick(5000);
+  const old = loadId();
+  st().next();
+  emitEvent("track-ended", old);
+  tick(6000, { load_id: old });
+  await wait(400);
+  assert.equal(st().queueIndex, 1);
+  assert.equal(st().positionMs, 0);
+  assert.equal(st().status, "loading");
+});
+
+test("çalınamayan parça atlanır ama zevke sinyal yazmaz", async () => {
+  handlers.play_track = (a) => {
+    if (a.input.sourceId === "v1") throw new Error("indirilemedi");
+  };
+  st().playNow(track(1), [track(1), track(2)]);
+  await wait(800);
+  assert.equal(st().current!.id, "youtube:v2");
+  assert.equal(rows("SELECT * FROM play_history").length, 0);
+  assert.equal(st().skippedRecIds.size, 0);
+});
+
+test("yükleme zaman aşımı duraklatmaz, sıradakine geçer", async () => {
+  handlers.play_track = (a) =>
+    a.input.sourceId === "v1" ? new Promise(() => {}) : undefined;
+  st().playNow(track(1), [track(1), track(2)]);
+  await wait(46_000);
+  assert.equal(st().current!.id, "youtube:v2");
+});
+
+test("ağ yokken bekler, dönünce kendisi sürer; kuyruk boşa harcanmaz", async () => {
+  net.onLine = false;
+  handlers.play_track = () => {
+    if (!net.onLine) throw new Error("ağ yok");
+  };
+  handlers.is_cached = () => false;
+  st().playNow(track(1), [track(1), track(2), track(3)]);
+  await wait(4000);
+  assert.equal(st().current!.id, "youtube:v1");
+  assert.equal(st().status, "loading");
+  const before = countCalls("play_track");
+  await wait(25_000);
+  assert.ok(countCalls("play_track") > before, "aralıklarla denemedi");
+  const tries = countCalls("play_track");
+  goOnline();
+  await wait(1000);
+  assert.equal(countCalls("play_track"), tries + 1);
+  tick(500);
+  assert.equal(st().status, "playing");
+});
+
+test("ağ yokken diskteki parça çalınır", async () => {
+  net.onLine = false;
+  handlers.play_track = (a) => {
+    if (a.input.sourceId !== "v3") throw new Error("ağ yok");
+  };
+  handlers.is_cached = (a) => a.sourceId === "v3";
+  st().playNow(track(1), [track(1), track(2), track(3)]);
+  await wait(1500);
+  assert.equal(st().current!.id, "youtube:v3");
+});
+
+test("ağ beklenirken kullanıcı durdurursa ağ dönünce başlamaz", async () => {
+  net.onLine = false;
+  handlers.play_track = () => {
+    throw new Error("ağ yok");
+  };
+  handlers.is_cached = () => false;
+  st().playNow(track(1), [track(1)]);
+  await wait(2000);
+  st().toggle();
+  assert.equal(st().status, "paused");
+  const n = countCalls("play_track");
+  goOnline();
+  await wait(70_000);
+  assert.equal(countCalls("play_track"), n);
+});
+
+test("medya 'pause' tuşu duraklatılmış müziği başlatmaz", async () => {
+  st().playNow(track(1), [track(1)]);
+  await wait(400);
+  tick(1000);
+  emitEvent("media-control", "pause");
+  assert.equal(st().status, "paused");
+  emitEvent("media-control", "pause");
+  assert.equal(st().status, "paused");
+  assert.equal(countCalls("audio_play"), 0);
+  emitEvent("media-control", "play");
+  assert.equal(st().status, "playing");
+});
+
+test("yüklenirken duraklatılan parça kendiliğinden başlamaz", async () => {
+  let done = () => {};
+  handlers.play_track = () => new Promise<void>((r) => (done = r));
+  st().playNow(track(1), [track(1)]);
+  await wait(400);
+  st().pause();
+  done();
+  await wait(300);
+  tick(0, { playing: false, paused: true });
+  assert.equal(st().status, "paused");
+  st().toggle();
+  assert.equal(countCalls("play_track"), 1);
+  assert.equal(countCalls("audio_play"), 1);
+});
+
+test("kaldığın yerden devam: konum tick'le sıfırlanmaz, sarılan yer korunur", async () => {
+  st().restoreState(track(1), 90_000);
+  tick(0, { playing: false, load_id: 0 });
+  assert.equal(st().positionMs, 90_000);
+  st().seek(120_000);
+  st().toggle();
+  await wait(400);
+  assert.equal(lastCall("play_track").input.resumeMs, 120_000);
+});
+
+test("kazanç yükleme komutuyla gider, ölçülmemiş parça ortancayı alır", async () => {
+  for (let i = 0; i < 9; i++) {
+    run("INSERT INTO track_loudness VALUES (?, ?, -8, ?)", `youtube:m${i}`, -20, i);
+  }
+  run("INSERT INTO track_loudness VALUES ('youtube:v2', -8, -1, 99)");
+  st().playNow(track(1), [track(1), track(2)]);
+  await wait(400);
+  assert.ok(Math.abs(lastCall("play_track").input.gain - 10 ** (6 / 20)) < 1e-6);
+  st().next();
+  await wait(400);
+  assert.ok(Math.abs(lastCall("play_track").input.gain - 10 ** (-6 / 20)) < 1e-6);
+  assert.equal(countCalls("audio_set_volume"), 0);
+});
+
+test("uzun Keşfet kuyruğu pencerelenerek ve yalnız değişince kaydedilir", async () => {
+  const queue = Array.from({ length: 500 }, (_, i) => ({ ...track(i), uid: `u${i}` }));
+  st().restoreDiscovery({ queue, queueIndex: 300, seedArtists: [], positionMs: 0 });
+  st().toggle();
+  await wait(400);
+  for (let i = 1; i <= 100; i++) {
+    tick(i * 250);
+    await wait(300);
+  }
+  const saved = rows("SELECT value FROM settings WHERE key = 'playback.resumeState'")[0];
+  const state = JSON.parse(saved.value);
+  assert.equal(state.queue.length, 101);
+  assert.equal(state.queue[state.queueIndex].id, "youtube:v300");
+  const pos = rows("SELECT value FROM settings WHERE key = 'playback.resumePosition'")[0];
+  assert.ok(JSON.parse(pos.value).ms > 15_000);
+});

@@ -359,6 +359,10 @@ function MainApp() {
             if (s.resumeState) {
               try {
                 const r = JSON.parse(s.resumeState);
+                // Konum ayrı kaydedilir; aynı parçaya aitse o geçerli.
+                const pos = s.resumePosition ? JSON.parse(s.resumePosition) : null;
+                const playingId = r.track?.id ?? r.queue?.[r.queueIndex ?? 0]?.id;
+                if (pos?.id && pos.id === playingId) r.positionMs = pos.ms;
                 if (r.mode === "discovery" && Array.isArray(r.queue) && r.queue.length) {
                   usePlayerStore.getState().restoreDiscovery({
                     queue: r.queue,

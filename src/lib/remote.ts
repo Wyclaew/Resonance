@@ -77,7 +77,7 @@ export async function sendHandoff(target: HandoffTarget): Promise<boolean> {
     console.warn("[resonance] devretme gönderilemedi:", error.message);
     return false;
   }
-  if (st.status === "playing") st.toggle();
+  st.pause();
   return true;
 }
 
@@ -159,9 +159,7 @@ function handoff(row: CommandRow): void {
     st.restoreQueue(p.queue, p.queueIndex, p.positionMs);
   }
   // Kurulum duraklatılmış yapar; devretmenin anlamı "burada ÇALSIN".
-  setTimeout(() => {
-    if (usePlayerStore.getState().status !== "playing") usePlayerStore.getState().toggle();
-  }, 50);
+  usePlayerStore.getState().resume();
   useToastStore
     .getState()
     .show(t("remote.handoffReceived", { device: p.fromName || "?" }), "success");
@@ -176,10 +174,10 @@ async function apply(row: CommandRow): Promise<void> {
       handoff(row);
       return;
     case "play":
-      if (st.status !== "playing") st.toggle();
+      st.resume();
       break;
     case "pause":
-      if (st.status === "playing") st.toggle();
+      st.pause();
       break;
     case "toggle":
       st.toggle();

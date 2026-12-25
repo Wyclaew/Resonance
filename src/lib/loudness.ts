@@ -74,6 +74,48 @@ async function store(trackId: string, m: Measurement): Promise<void> {
   }
 }
 
+/** Ortancanın anlamlı olması için gereken en az ölçüm. */
+const MEDIAN_MIN = 5;
+const MEDIAN_SAMPLE = 300;
+let medianGain: Promise<number> | null = null;
+
+/** Son ölçülen parçaların ortanca kazancı: ölçülmemiş parça için en iyi tahmin. */
+async function typicalGain(): Promise<number> {
+  try {
+    const db = await getDb();
+    const rows = await db.select<{ lufs: number; peak_db: number }[]>(
+      `SELECT lufs, peak_db FROM track_loudness ORDER BY measured_at DESC LIMIT $1`,
+      [MEDIAN_SAMPLE]
+    );
+    if (rows.length < MEDIAN_MIN) {
+      medianGain = null; // henüz az veri: sonraki parçada yeniden bak
+      return 1;
+    }
+    const gains = rows
+      .map((r) => gainFrom({ lufs: r.lufs, peakDb: r.peak_db }))
+      .sort((a, b) => a - b);
+    return gains[Math.floor(gains.length / 2)];
+  } catch {
+    medianGain = null;
+    return 1;
+  }
+}
+
+/**
+ * Çalmadan HEMEN ÖNCE kullanılacak kazanç: ölçüm varsa o, yoksa ortanca.
+ * Ölçüm BAŞLATMAZ (ffmpeg beklenmez) → ses şarkının ortasında değişmez.
+ */
+export async function knownGain(trackId: string): Promise<number> {
+  if (!isTauri()) return 1;
+  const m = cache.get(trackId) ?? (await readStored(trackId));
+  if (m) {
+    cache.set(trackId, m);
+    return gainFrom(m);
+  }
+  medianGain ??= typicalGain();
+  return medianGain;
+}
+
 /**
  * Parçanın kazancını döndürür; ölçüm yoksa ÖLÇER (ffmpeg, ~1-2 sn).
  * Ölçüm başarısızsa 1 döner — özellik sessizce devre dışı kalır, çalma

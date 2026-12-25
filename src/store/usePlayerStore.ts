@@ -27,7 +27,15 @@ import { ensureTrack, relinkTrack } from "../lib/playlists";
 import { noteListen } from "../lib/mood";
 import { publishNowPlaying } from "../lib/nowPlaying";
 import { publishDeviceQueue } from "../lib/deviceQueue";
-import { gainForTrack } from "../lib/loudness";
+import { gainForTrack, knownGain, premeasure } from "../lib/loudness";
+import { listDownloads } from "../lib/library";
+import {
+  MAX_QUICK_SKIPS,
+  nextStep,
+  queueWindow,
+  retryDelay,
+  type ExitReason,
+} from "../lib/advance";
 import { setArtistPref, PREF_MORE } from "../lib/prefs";
 import { useSettingsStore } from "./useSettingsStore";
 import { useToastStore } from "./useToastStore";
@@ -97,6 +105,9 @@ interface PlayerState {
   restoreQueue: (queue: QueueItem[], index: number, positionMs: number) => void;
   restoreDiscovery: (state: DiscoveryResume) => void;
   toggle: () => void;
+  /** Yön belli olan komutlar (medya tuşu, uzaktan kumanda): tekrarı zararsız. */
+  pause: () => void;
+  resume: () => void;
   next: (reason?: ExitReason) => void;
   prev: () => void;
   jumpTo: (index: number) => void;
@@ -235,131 +246,248 @@ async function fetchAndInterleave(
   }
 }
 
-// Ses motoruna en az bir kez Load gönderildi mi? (açılışta "kaldığın yerden
-// devam" için: current var ama henüz yüklenmemişse, play'e basınca kaldığı
-// pozisyondan yükle.)
-let hasLoaded = false;
-let resumeMsPending = 0;
-// Her loadAndPlay çağrısına artan bir token verilir. Yükleme HATASI geldiğinde
-// yalnızca EN GÜNCEL yükleme kuyruğu ilerletir; bu arada kullanıcı başka şarkıya
-// geçtiyse (token eskidi) hiçbir şey yapılmaz. Aksi halde eski/indirilemeyen bir
-// öneri hata verince O AN çalan şarkı yanlışlıkla atlanıyordu ("durup dururken
-// şarkı geçti" bug'ı).
-let currentLoadToken = 0;
-
-// ⭐ SES SEVİYESİ EŞİTLEME (v1.8.0). Kazanç, kullanıcının ses düzeyiyle
-// ÇARPILIR — kullanıcının sesi tek gerçek referans, kazanç yalnız düzeltmedir.
-// Ölçüm dosya indikten sonra yapıldığı için gecikmeli gelir; bu yüzden
-// uygulanmadan önce "hâlâ aynı parça mı" diye bakılır.
-function pushVolume(): void {
-  if (!isTauri()) return;
-  const { volume, muted, trackGain } = usePlayerStore.getState();
-  const v = muted ? 0 : Math.max(0, Math.min(2, volume * trackGain));
-  invoke("audio_set_volume", { volume: v }).catch(() => {});
+// ⭐ ÇALMAK İSTENİYOR MU? Tek bayrak. Yalnız kullanıcının isteği değiştirir
+// (oynat/duraklat, uyku zamanlayıcı, "bitince dur"). Hata, ağ kopması ya da
+// kuyruğun bitmesi DEĞİŞTİRMEZ: o durumlarda oynatıcı kendisi çözüm arar.
+let wantPlaying = false;
+// Ses motorunda bu yüklemeye ait bir parça var mı? (açılışta "kaldığın yerden
+// devam": current var ama yüklenmemiş → play'e basınca konumdan yüklenir.)
+let engineLoaded = false;
+// `play_track` çağrıldı, cevabı bekleniyor.
+let loadPending = false;
+// ⭐ YÜKLEME NUMARASI: her yeni istek bunu artırır ve Rust tarafına da gider.
+// Motorun tick/bitiş/hata olayları numarayı geri taşır; numarası eski olan
+// olay YOK SAYILIR. Aksi hâlde yeni parça inerken biten eski parça yeni
+// seçimi atlatıyor, eski bir önerinin hatası çalan şarkıyı geçiyordu.
+let currentLoadToken = 1;
+function newLoadToken(): number {
+  clearTimeout(loadWatchdog);
+  clearTimeout(retryTimer);
+  retryTimer = undefined;
+  loadPending = false;
+  return ++currentLoadToken;
 }
 
-async function applyTrackGain(item: QueueItem): Promise<void> {
-  if (!useSettingsStore.getState().normalizeVolume) {
-    if (usePlayerStore.getState().trackGain !== 1) {
-      usePlayerStore.setState({ trackGain: 1 });
-      pushVolume();
-    }
-    return;
-  }
-  const gain = await gainForTrack(item.id, item.sourceId);
-  // Ölçüm sürerken kullanıcı başka şarkıya geçmiş olabilir.
-  if (usePlayerStore.getState().current?.uid !== item.uid) return;
+// ⭐ SES SEVİYESİ EŞİTLEME (v1.8.0). Kazanç artık parçanın KENDİSİYLE birlikte
+// ses motoruna gider (`play_track.gain`) ve ilk örnekten itibaren geçerlidir;
+// şarkı başladıktan sonra DEĞİŞMEZ. Ölçümü henüz olmayan parça, ölçülmüş
+// parçaların ortancasıyla başlar (lib/loudness.ts) ve arka planda ölçülür.
+function pushVolume(): void {
+  if (!isTauri()) return;
+  const { volume, muted } = usePlayerStore.getState();
+  invoke("audio_set_volume", { volume: muted ? 0 : volume }).catch(() => {});
+}
+
+const GAIN_WAIT_MS = 400;
+async function startGain(item: QueueItem): Promise<number> {
+  if (!useSettingsStore.getState().normalizeVolume) return 1;
+  if (item.source === "local") return 1;
+  // Kazanç okuması çalmayı geciktirmesin.
+  const late = new Promise<number>((r) => setTimeout(() => r(1), GAIN_WAIT_MS));
+  return Promise.race([knownGain(item.id), late]);
+}
+
+/** Eşitleme ayarı çalarken açılıp kapatıldı: çalan parçaya da uygula. */
+async function reapplyGain(): Promise<void> {
+  const item = usePlayerStore.getState().current;
+  if (!item || !isTauri()) return;
+  const token = currentLoadToken;
+  const on = useSettingsStore.getState().normalizeVolume && item.source !== "local";
+  const gain = on ? await gainForTrack(item.id, item.sourceId) : 1;
+  if (token !== currentLoadToken) return;
   usePlayerStore.setState({ trackGain: gain });
-  pushVolume();
+  invoke("audio_set_gain", { gain }).catch(() => {});
 }
 
 // ⭐ YÜKLEME BEKÇİSİ. `play_track` Rust tarafında dört katmanlı indirme +
 // alternatif kaynak arayabildiği için uzun sürebilir; ama SONSUZA KADAR
-// sürmemeli. Süre aşılırsa durumu "paused"a çekiyoruz — yoksa arayüz
-// "loading"de kilitleniyor ve `toggle()` orada erken döndüğü için
-// OYNAT TUŞU TAMAMEN ÖLÜYORDU (Windows'ta yaşanan tablo).
+// sürmemeli. Süre aşılırsa bu bir hatadır ve oynatıcı sıradakine geçer
+// (eskiden duraklatıyordu: müzik duruyor, kullanıcı fark edince basıyordu).
 const LOAD_TIMEOUT_MS = 45_000;
 let loadWatchdog: ReturnType<typeof setTimeout> | undefined;
 let loadingSince = 0;
 
-function loadAndPlay(item: QueueItem, startMs = 0) {
-  if (!isTauri()) return;
-  hasLoaded = true;
-  const myToken = ++currentLoadToken;
-  loadingSince = Date.now();
-  clearTimeout(loadWatchdog);
-  loadWatchdog = setTimeout(() => {
-    const st = usePlayerStore.getState();
-    if (myToken !== currentLoadToken || st.status !== "loading") return;
-    useToastStore.getState().show(t("player.loadStuck"), "error");
-    // ⚠️ `hasLoaded`'ı da geri al: ses motoruna hiçbir şey ULAŞMADI. Aksi
-    // hâlde sonraki play basışı `audio_play` çağırıp durumu "çalıyor" yapar
-    // ama ortada çalacak bir şey olmadığı için SESSİZ kalırdı (v1.8.5'te
-    // düzeltilen tuzağın aynısı).
-    hasLoaded = false;
+async function loadAndPlay(item: QueueItem, startMs: number, token: number) {
+  if (!isTauri() || token !== currentLoadToken) return;
+  // Bekleme sırasında duraklatıldı: yükleme, play'e basılınca konumdan başlar.
+  if (!wantPlaying) {
     usePlayerStore.setState({ status: "paused" });
-  }, LOAD_TIMEOUT_MS);
-  // Yeni parçada eski kazancı hemen bırak: ölçüm gelene kadar kullanıcının
-  // kendi seviyesi geçerli olsun (aksi hâlde önceki şarkının düzeltmesi
-  // yenisine uygulanır ve ses fırlar).
-  if (usePlayerStore.getState().trackGain !== 1) {
-    usePlayerStore.setState({ trackGain: 1 });
-    pushVolume();
+    return;
   }
+  loadingSince = Date.now();
+  loadPending = true;
+  clearTimeout(loadWatchdog);
+  loadWatchdog = setTimeout(
+    () => handleFailure(token, t("player.loadStuck")),
+    LOAD_TIMEOUT_MS
+  );
   // Crossfade YALNIZ normal geçişte anlamlı: kullanıcı elle şarkı seçtiyse
   // (ya da kaldığı yerden devam ediyorsa) anında geçiş beklenir.
   const fadeMs = startMs === 0 && crossfadeArmed ? crossfadeMs() : 0;
   crossfadeArmed = false;
-  invoke("play_track", {
-    input: {
-      sourceId: item.sourceId,
-      durationMs: item.durationMs,
-      trackId: item.id,
-      resumeMs: Math.floor(startMs),
-      fadeMs,
-      // Yerel dosya: indirme/akış yolları atlanır (bkz. lib/localFiles.ts).
-      localPath: item.source === "local" ? item.sourceId : null,
-      // Alternatif kaynak araması için: bu video inmezse aynı şarkının başka
-      // yüklemesi bulunup çalınır (Rust: find_alternative).
-      title: item.title,
-      artist: item.artist,
-    },
-    cookiesBrowser: useSettingsStore.getState().cookiesBrowser,
-  })
-    .then(() => {
-      // play_track döndüyse dosya cache'te hazır demektir → ölçülebilir.
-      if (myToken !== currentLoadToken) return;
-      clearTimeout(loadWatchdog);
-      void applyTrackGain(item);
-    })
-    .catch((e) => {
-      // Bu yükleme hâlâ güncel mi? Değilse (kullanıcı başka şarkıya geçti) DOKUNMA.
-      if (myToken !== currentLoadToken) return;
-      // İndirilemeyen şarkı (silinmiş/geçici hata) kuyruğu TIKAMASIN: sıradaki
-      // varsa atla. Art arda çok hata olursa dur ki sonsuz döngü olmasın.
-      console.error("[resonance] play_track hatası:", e);
-      clearTimeout(loadWatchdog);
-      const st = usePlayerStore.getState();
-      loadFailCount++;
-      if (
-        loadFailCount <= 5 &&
-        st.queue.length > 1 &&
-        st.queueIndex < st.queue.length - 1
-      ) {
-        useToastStore.getState().show(t("player.loadFailed"), "error");
-        st.next();
-      } else {
-        useToastStore
-          .getState()
-          .show(`Şarkı yüklenemedi — ${String(e)}`, "error");
-        // Motorda yüklü bir şey yok → sonraki play yeniden YÜKLEMELİ.
-        hasLoaded = false;
-        usePlayerStore.setState({ status: "idle", error: String(e) });
-      }
+  const gain = await startGain(item);
+  if (token !== currentLoadToken) return;
+  usePlayerStore.setState({ trackGain: gain });
+  try {
+    await invoke("play_track", {
+      input: {
+        sourceId: item.sourceId,
+        durationMs: item.durationMs,
+        trackId: item.id,
+        resumeMs: Math.floor(startMs),
+        fadeMs,
+        loadId: token,
+        gain,
+        // Yerel dosya: indirme/akış yolları atlanır (bkz. lib/localFiles.ts).
+        localPath: item.source === "local" ? item.sourceId : null,
+        // Alternatif kaynak araması için: bu video inmezse aynı şarkının başka
+        // yüklemesi bulunup çalınır (Rust: find_alternative).
+        title: item.title,
+        artist: item.artist,
+      },
+      cookiesBrowser: useSettingsStore.getState().cookiesBrowser,
     });
+    if (token !== currentLoadToken) return;
+    loadPending = false;
+    engineLoaded = true;
+    // Bekçi burada DURDURULMAZ: motor gerçekten çalmaya başlayınca (ilk tick).
+    measureLater(item);
+  } catch (e) {
+    console.error("[resonance] play_track hatası:", e);
+    handleFailure(token, String(e));
+  }
 }
-// Art arda yükleme (indirme) hatası sayacı — başarılı çalmada sıfırlanır.
-let loadFailCount = 0;
+
+/**
+ * Ölçülmemiş parçayı arka planda ölçer; sonuç BİR SONRAKİ çalışta kullanılır.
+ * Gecikme: indirirken çalınan parçanın dosyası önce tamamlansın.
+ */
+const MEASURE_DELAY_MS = 30_000;
+function measureLater(item: QueueItem): void {
+  if (item.source === "local" || !useSettingsStore.getState().normalizeVolume) return;
+  setTimeout(() => void premeasure(item.id, item.sourceId), MEASURE_DELAY_MS);
+}
+
+// ── Hata toparlama ─────────────────────────────────────────────────────────
+
+/** Art arda çalınamayan parça sayısı — başarılı çalmada sıfırlanır. */
+let failStreak = 0;
+let retryAttempt = 0;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+const FAILED_TOAST_MS = 9000;
+
+function notePlaying(): void {
+  clearTimeout(loadWatchdog);
+  failStreak = 0;
+  retryAttempt = 0;
+}
+
+/** Bir yükleme ya da çalma başarısız oldu (indirme, çözümleme, zaman aşımı). */
+function handleFailure(token: number, message: string): void {
+  if (token !== currentLoadToken) return; // eski yükleme: çalanı ETKİLEMEZ
+  engineLoaded = false;
+  failStreak++;
+  const brief = message.split("\n")[0].slice(0, 140);
+  usePlayerStore.setState({ error: message });
+  if (!wantPlaying) {
+    newLoadToken();
+    usePlayerStore.setState({ status: "paused" });
+    return;
+  }
+  const online = typeof navigator === "undefined" || navigator.onLine !== false;
+  if (online && failStreak <= MAX_QUICK_SKIPS) {
+    useToastStore
+      .getState()
+      .show(
+        t("player.trackFailed") + (brief ? ` — ${brief}` : ""),
+        "error",
+        undefined,
+        FAILED_TOAST_MS
+      );
+    usePlayerStore.getState().next("error");
+    return;
+  }
+  void recover();
+}
+
+/** Ağ yok ya da art arda hata: elde olanı çal, o da yoksa aralıklarla dene. */
+async function recover(): Promise<void> {
+  const token = newLoadToken();
+  usePlayerStore.setState({ status: "loading" });
+  // Diskteki dosyalar da art arda çalınamıyorsa (ör. ses çıkışı yok) hızlı
+  // döngüye girme; sıra zamanlayıcıda.
+  if (failStreak <= MAX_QUICK_SKIPS * 2 && (await playFromDisk(token))) return;
+  if (token !== currentLoadToken || !wantPlaying) return;
+  if (retryAttempt === 0) {
+    useToastStore
+      .getState()
+      .show(t("player.waitingRetry"), "info", undefined, FAILED_TOAST_MS);
+  }
+  retryTimer = setTimeout(retryNow, retryDelay(retryAttempt++));
+}
+
+/** Bekleyen yeniden denemeyi şimdi yap (zamanı geldi ya da ağ döndü). */
+function retryNow(): void {
+  if (!retryTimer) return;
+  clearTimeout(retryTimer);
+  retryTimer = undefined;
+  const st = usePlayerStore.getState();
+  if (!wantPlaying || st.status !== "loading") return;
+  // Kuyruğun sonunda beklerken öneri kademeleri de yeniden denensin.
+  if (waitingForFeed) {
+    void feedAndPlay();
+    return;
+  }
+  if (st.current) scheduleLoad(st.current, st.positionMs, true);
+}
+
+const DISK_SCAN_LIMIT = 60;
+
+/** Diskte hazır bir parça bulup çalar: önce kuyruk, sonra indirilenler. */
+async function playFromDisk(token: number): Promise<boolean> {
+  if (!isTauri()) return false;
+  const { queue, queueIndex } = usePlayerStore.getState();
+  const cached = (i: QueueItem): Promise<boolean> =>
+    i.source === "local"
+      ? Promise.resolve(true)
+      : invoke<boolean>("is_cached", { sourceId: i.sourceId }).catch(() => false);
+  const order = [...queue.slice(queueIndex + 1), ...queue.slice(0, Math.max(0, queueIndex))];
+  for (const item of order.slice(0, DISK_SCAN_LIMIT)) {
+    if (!(await cached(item))) continue;
+    if (token !== currentLoadToken || !wantPlaying) return true;
+    const at = usePlayerStore.getState().queue.findIndex((q) => q.uid === item.uid);
+    if (at < 0) continue;
+    startQueueIndex(at);
+    return true;
+  }
+  const downloads = await listDownloads().catch(() => [] as Track[]);
+  if (token !== currentLoadToken || !wantPlaying) return true;
+  const inQueue = new Set(queue.map((q) => q.id));
+  const fresh = downloads.filter((d) => !inQueue.has(d.id));
+  if (fresh.length === 0) return false;
+  const items = reshuffleQueue(
+    fresh.map((d) => toQueueItem(d)),
+    -1
+  );
+  usePlayerStore.setState((st) => ({ queue: [...st.queue, ...items] }));
+  startQueueIndex(usePlayerStore.getState().queue.length - items.length);
+  return true;
+}
+
+/** Kuyruktaki bir öğeyi baştan çalar (sinyal yazmaz; onu çağıran yapar). */
+function startQueueIndex(index: number, immediate = true): void {
+  const item = usePlayerStore.getState().queue[index];
+  if (!item) return;
+  waitingForFeed = false;
+  usePlayerStore.setState({
+    queueIndex: index,
+    current: item,
+    status: "loading",
+    positionMs: 0,
+    durationMs: item.durationMs,
+  });
+  scheduleLoad(item, 0, immediate);
+}
 
 // Yüklemeyi kısa süre geciktir (debounce). Kullanıcı hızlıca şarkı geçerken
 // HER basış ayrı bir indirme+play_track tetikleyip uygulamayı şişiriyordu; ayrıca
@@ -373,11 +501,19 @@ function scheduleLoad(item: QueueItem, startMs = 0, immediate = false) {
   // temizleniyordu; atlama/geri/jump yollarında SON hata takılı kalıyor ve
   // mini oynatıcı çalan şarkının altında eski hatayı göstermeye devam ediyordu.
   if (usePlayerStore.getState().error) usePlayerStore.setState({ error: null });
+  // Numara HEMEN alınır: bekleme süresince eski parçanın olayları karışmasın.
+  const token = newLoadToken();
+  wantPlaying = true;
+  engineLoaded = false;
+  loadingSince = Date.now();
   clearTimeout(loadTimer);
   // ⭐ 180 ms'lik debounce KULLANICI hızlı hızlı şarkı geçerken gereklidir;
   // ama şarkı KENDİ bitince beklemenin anlamı yok — o gecikme doğrudan
   // parçalar arası sessizliğe dönüşüyordu. Bitişte anında yükle.
-  loadTimer = setTimeout(() => loadAndPlay(item, startMs), immediate ? 0 : 180);
+  loadTimer = setTimeout(
+    () => void loadAndPlay(item, startMs, token),
+    immediate ? 0 : 180
+  );
   // Prefetch'i daha uzun beklet: kullanıcı hızlıca şarkı geçerken geçilen
   // şarkılar boşuna indirilmesin — yalnızca durduktan sonra sıradakiler hazırlanır.
   clearTimeout(prefetchTimer);
@@ -395,10 +531,8 @@ let sleepBaseVolume = 0;
 function restoreVolumeAfterSleep(): void {
   if (sleepBaseVolume > 0) {
     usePlayerStore.setState({ volume: sleepBaseVolume });
-    if (isTauri()) {
-      invoke("audio_set_volume", { volume: sleepBaseVolume }).catch(() => {});
-    }
     sleepBaseVolume = 0;
+    pushVolume();
   }
 }
 
@@ -418,13 +552,11 @@ let lastStateSave = 0;
 // ⭐ KEŞFET AKTİFSE tüm kuyruğu kaydeder → kapat-aç son Keşfet partisini aynen
 // getirir, reroll atmadıkça değişmez (kullanıcı isteği). Değilse tek şarkı
 // (mode yok = geriye dönük uyumlu "single").
-function liteItem(i: QueueItem): QueueItem {
-  return {
-    ...i,
-    // uid restore'da yeniden üretilir; yine de saklamak zararsız.
-  };
-}
 let seekPersistTimer: ReturnType<typeof setTimeout> | undefined;
+// Son yazılan kuyruk (referansla karşılaştırılır: store kuyruğu yerinde değiştirmez).
+let savedQueue: QueueItem[] | null = null;
+let savedUid = "";
+let savedDiscovery = false;
 function persistPlaybackState(force = false) {
   const st = usePlayerStore.getState();
   const c = st.current;
@@ -441,36 +573,49 @@ function persistPlaybackState(force = false) {
 
   const isDiscovery =
     st.radioActive && st.radioPlaylistId === DISCOVERY_ID && st.queue.length > 0;
-  const payload = isDiscovery
-    ? JSON.stringify({
-        mode: "discovery",
-        queue: st.queue.map(liteItem),
-        queueIndex: st.queueIndex,
-        seedArtists: st.discoverySeedArtists,
-        filters: st.discoveryFilters,
-        positionMs: st.positionMs,
-      })
-    : JSON.stringify({
-        track: {
-          id: c.id,
-          source: c.source,
-          sourceId: c.sourceId,
-          title: c.title,
-          artist: c.artist,
-          album: c.album,
-          thumbnail: c.thumbnail,
-          durationMs: c.durationMs,
-        },
-        positionMs: st.positionMs,
-      });
-  useSettingsStore.getState().update("resumeState", payload);
+  const win = queueWindow(st.queue, st.queueIndex);
+  // ⭐ Kuyruk yalnız DEĞİŞİNCE yazılır; akan konum ayrı ve küçük bir kayıttır
+  // (eskiden tüm kuyruk 5 saniyede bir yeniden yazılıyordu).
+  const settings = useSettingsStore.getState();
+  if (st.queue !== savedQueue || c.uid !== savedUid || isDiscovery !== savedDiscovery) {
+    savedQueue = st.queue;
+    savedUid = c.uid;
+    savedDiscovery = isDiscovery;
+    const payload = isDiscovery
+      ? JSON.stringify({
+          mode: "discovery",
+          queue: win.queue,
+          queueIndex: win.index,
+          seedArtists: st.discoverySeedArtists,
+          filters: st.discoveryFilters,
+          positionMs: st.positionMs,
+        })
+      : JSON.stringify({
+          track: {
+            id: c.id,
+            source: c.source,
+            sourceId: c.sourceId,
+            title: c.title,
+            artist: c.artist,
+            album: c.album,
+            thumbnail: c.thumbnail,
+            durationMs: c.durationMs,
+          },
+          positionMs: st.positionMs,
+        });
+    void settings.update("resumeState", payload);
+  }
+  void settings.update(
+    "resumePosition",
+    JSON.stringify({ id: c.id, ms: Math.floor(st.positionMs) })
+  );
 
   // ⭐ Aynı durumu BULUTA da yaz (lib/deviceQueue.ts). resumeState cihaza özel
   // kalır (settings senkronlanmıyor); cihazlar arası devam bu tablodan gelir.
   void publishDeviceQueue(
     isDiscovery ? "discovery" : "normal",
-    st.queue,
-    st.queueIndex,
+    win.queue,
+    win.index,
     st.positionMs,
     isDiscovery ? null : st.radioPlaylistId ?? c.playlistId ?? null,
     st.discoveryFilters,
@@ -540,8 +685,6 @@ function scheduleLoadPrefetchOnly(): void {
 
 function prefetchNext() {
   if (!isTauri()) return;
-  // Ekran koruyucu aktifken ağır yt-dlp çağrılarını durdur (CPU/disk tasarrufu).
-  if (useAppStore.getState().idle) return;
   if (!useSettingsStore.getState().prefetchEnabled) return;
   const { queue, queueIndex } = usePlayerStore.getState();
   const cookiesBrowser = useSettingsStore.getState().cookiesBrowser;
@@ -553,7 +696,8 @@ function prefetchNext() {
   // durmasın), hızlı ve sorunsuzsa 3'e iner (boşuna veri/disk harcanmasın).
   // Sağlık sorgusu ucuz ama her şarkıda gerekmiyor → 60 sn'de bir tazelenir.
   refreshBufferSize();
-  const bufferSize = dynamicBuffer;
+  // Ambiyans ekranında yalnız SIRADAKİ hazırlanır: tasarruf, ama müzik kesilmez.
+  const bufferSize = useAppStore.getState().idle ? 1 : dynamicBuffer;
 
   // ⭐ ÇEVRİMDIŞI TAMPON (v1.8.1): 2 → 5 şarkı.
   // Neden artık güvenli: adresler önden çözülüyor (prewarm) ve indirmeyi
@@ -565,15 +709,22 @@ function prefetchNext() {
   for (let i = 1; i <= bufferSize; i++) {
     const item = queue[queueIndex + i];
     if (!item) break;
+    if (item.source === "local") continue;
     invoke("prefetch_audio", {
       sourceId: item.sourceId,
       cookiesBrowser,
-    }).catch(() => {});
+    })
+      .then(() => {
+        // Sıradaki birkaç parça ÇALMADAN ölçülsün: kazanç başlarken hazır olur.
+        if (i <= MEASURE_AHEAD && useSettingsStore.getState().normalizeVolume) {
+          return premeasure(item.id, item.sourceId);
+        }
+      })
+      .catch(() => {});
   }
 }
+const MEASURE_AHEAD = 2;
 
-// Parçadan nasıl çıkıldı? Sinyalin ANLAMI buna bağlı.
-type ExitReason = "ended" | "next" | "prev" | "jump";
 
 // ⭐ YANLIŞ TUŞ / GEZİNME GÜRÜLTÜSÜ FİLTRESİ
 //
@@ -587,19 +738,15 @@ type ExitReason = "ended" | "next" | "prev" | "jump";
 // Kural: "önceki" ve "sıradan atla" bir YARGIY DEĞİL, GEZİNMEDİR. Kısa süreli
 // gezinme çıkışları hiç kaydedilmez (ne olumlu ne olumsuz). Uzun dinlemeden
 // sonra geri basmak gerçek bir dinlemedir → normal kaydedilir.
-// Çalma HATASI (indirilemedi / bozuk dosya) sonrası atlamada mod sinyali
-// yazılmaz: kullanıcı o şarkıyı hiç duymadı. Bayrak tek seferliktir.
-let skipMoodOnce = false;
-export function suppressMoodSignal() {
-  skipMoodOnce = true;
-}
-
+// Çalma HATASI (indirilemedi / bozuk dosya) kullanıcının yargısı DEĞİLDİR:
+// şarkının çoğu dinlenmediyse hiçbir şey yazılmaz (bkz. recordOutgoing).
 const NAV_NOISE_MS = 10_000; // bu sürenin altında gezinme = gürültü
 const CORRECTION_MS = 8_000; // "önceki"den sonra bu süre içindeki "sonraki" = düzeltme
 let lastPrevAt = 0;
 
 function recordOutgoing(s: PlayerState, reason: ExitReason) {
   if (!s.current) return;
+  if (reason === "error" && s.positionMs < s.durationMs * 0.5) return;
   const short = s.positionMs < NAV_NOISE_MS;
   // Yanlışlıkla geri basıp hemen ileri basarak düzeltme: o "sonraki" de
   // gezinmedir, kullanıcının o şarkıyı beğenmediği anlamına GELMEZ.
@@ -633,8 +780,8 @@ function recordOutgoing(s: PlayerState, reason: ExitReason) {
   // ⭐ OTURUM MODU: bu tarzı ne kadar dinledin? (lib/mood.ts)
   // Gezinme gürültüsü yukarıda elendiği için buraya yalnız gerçek dinlemeler
   // ve gerçek atlamalar düşer — mod profili yanlış tuştan bozulmaz.
-  if (skipMoodOnce) {
-    skipMoodOnce = false; // hata kaynaklı atlama — tarzı cezalandırma
+  if (reason === "error") {
+    // hata kaynaklı geçiş — tarzı cezalandırma
   } else if (!isolated && s.current.isRecommendation && s.durationMs > 0) {
     // Yalıtılmış liste dinlemesi Keşfet'in oturum modunu kaydırmasın.
     noteListen(s.current.seedArtist, s.positionMs / s.durationMs);
@@ -732,91 +879,123 @@ const TARGET_QUEUE_AHEAD = 20;
 
 // Radyo uzun oturumda tükenmesin: kuyruk sonuna yaklaşınca arka planda yeni
 // öneri çekip ekler (sonsuz radyo). Ekran koruyucu aktifken çalışmaz.
-let refilling = false;
-// playAfter: kuyruk BİTTİĞİ için çağrıldıysa, besledikten sonra ilk yeni
-// öneriye otomatik geç (radyo durmasın).
-async function refillRadio(playAfter = false) {
-  if (refilling || !isTauri()) return;
-  if (useAppStore.getState().idle) return;
+let feeding: Promise<number> | null = null;
+/** Kuyruk bitti ve besleme bekleniyor (yeniden deneme bunu tekrarlar). */
+let waitingForFeed = false;
+const FEED_TIMEOUT_MS = 40_000;
+
+/**
+ * Kuyruğu önerilerle uzatır; kaç parça eklendiğini döndürür. Aynı anda tek
+ * besleme çalışır: süren varsa yeni çağrı ONUN sonucunu bekler (eskiden sessizce
+ * dönüyordu ve "bitince çal" isteği kayboluyordu).
+ *
+ * @param relaxed tekrar engelleri gevşetilir (tarz ve filtre AYNI kalır).
+ */
+function feedQueue(relaxed = false): Promise<number> {
+  if (feeding) return feeding;
+  const timeout = new Promise<number>((r) => setTimeout(() => r(0), FEED_TIMEOUT_MS));
+  const task = Promise.race([addRecommendations(relaxed), timeout])
+    .catch((e) => {
+      console.error("[resonance] radyo beslenemedi:", e);
+      return 0;
+    })
+    .finally(() => {
+      feeding = null;
+    });
+  feeding = task;
+  return task;
+}
+
+async function addRecommendations(relaxed: boolean): Promise<number> {
+  if (!isTauri()) return 0;
   const st = usePlayerStore.getState();
-  if (!st.radioActive || !st.radioPlaylistId) return;
+  if (!st.radioActive || !st.radioPlaylistId) return 0;
   const s = useSettingsStore.getState();
-  if (!s.recEnabled || (!s.recYouTube && !s.recLibrary)) return;
+  if (!s.recEnabled || (!s.recYouTube && !s.recLibrary)) return 0;
   const playlistId = st.radioPlaylistId;
-  refilling = true;
-  try {
-    // Sıradaki (upcoming) şarkı sayısı hep TARGET_QUEUE_AHEAD (~20) tutulsun:
-    // eksiği kadar öneri çek.
-    const upcoming = st.queue.length - st.queueIndex - 1;
-    const needed = Math.max(TARGET_QUEUE_AHEAD - upcoming, 6);
-    const exclude = new Set<string>([
-      ...st.queue.map((i) => i.id),
-      ...st.skippedRecIds,
-      ...recommendedThisSession,
-    ]);
-    const recs = await recommendFor({
-      playlistId,
-      // Keşfet'te besleme de AYNI filtreyle devam etmeli; yoksa kuyruk
-      // ilerledikçe seçtiğin tür sessizce kaybolurdu.
-      filters:
-        playlistId === DISCOVERY_ID ? st.discoveryFilters : undefined,
-      lockedSeedArtist:
-        playlistId === DISCOVERY_ID
-          ? st.lockedSeedArtist ?? undefined
-          : undefined,
-      excludeIds: exclude,
-      excludeCores: buildExcludeCores(),
-      limit: needed,
-      useYouTube: s.recYouTube,
-      useLibrary: s.recLibrary,
-      halfLifeDays: s.karmaHalfLifeDays,
-    });
-    if (recs.length === 0) {
-      // Öneri bulunamadıysa ve kuyruk bittiyse dur; kullanıcıya bildir.
-      if (playAfter) {
-        usePlayerStore.setState({ status: "idle" });
-        useToastStore
-          .getState()
-          .show(t("rec.exhausted"), "info");
-      }
-      return;
-    }
-    rememberRecs(recs);
-    const spread = spreadByArtist(recs);
-    usePlayerStore.setState((state) => {
-      if (!state.radioActive || state.radioPlaylistId !== playlistId) return {};
-      const recItems: QueueItem[] = spread.map((r) => toRecItem(r, playlistId));
-      return { queue: [...state.queue, ...recItems] };
-    });
-    // Eklenen TÜM önerileri önden indir (sıradaki 20 hep hazır olsun).
-    for (const r of recs) {
-      invoke("prefetch_audio", {
-        sourceId: r.sourceId,
-        cookiesBrowser: s.cookiesBrowser,
-      }).catch(() => {});
-    }
-    // Kuyruk bitmişti → yeni eklenen ilk öneriye geç.
-    if (playAfter) {
-      const cur = usePlayerStore.getState();
-      const nextIdx = cur.queueIndex + 1;
-      if (cur.radioActive && nextIdx < cur.queue.length) {
-        const item = cur.queue[nextIdx];
-        usePlayerStore.setState({
-          queueIndex: nextIdx,
-          current: item,
-          status: "loading",
-          positionMs: 0,
-          durationMs: item.durationMs,
-        });
-        scheduleLoad(item);
-      }
-    }
-  } catch (e) {
-    console.error("[resonance] radyo beslenemedi:", e);
-    if (playAfter) usePlayerStore.setState({ status: "idle" });
-  } finally {
-    refilling = false;
+  const discovery = playlistId === DISCOVERY_ID;
+  // Sıradaki (upcoming) şarkı sayısı hep TARGET_QUEUE_AHEAD (~20) tutulsun:
+  // eksiği kadar öneri çek.
+  const upcoming = st.queue.length - st.queueIndex - 1;
+  const needed = Math.max(TARGET_QUEUE_AHEAD - upcoming, 6);
+  const exclude = new Set<string>([
+    ...st.queue.map((i) => i.id),
+    ...st.skippedRecIds,
+    ...(relaxed ? [] : recommendedThisSession),
+  ]);
+  const recs = await recommendFor({
+    playlistId,
+    // Keşfet'te besleme de AYNI filtreyle devam etmeli; yoksa kuyruk
+    // ilerledikçe seçtiğin tür sessizce kaybolurdu.
+    filters: discovery ? st.discoveryFilters : undefined,
+    lockedSeedArtist:
+      discovery && !relaxed ? st.lockedSeedArtist ?? undefined : undefined,
+    excludeIds: exclude,
+    excludeCores: relaxed ? new Set<string>() : buildExcludeCores(),
+    limit: needed,
+    useYouTube: s.recYouTube,
+    useLibrary: s.recLibrary,
+    halfLifeDays: s.karmaHalfLifeDays,
+  });
+  const now = usePlayerStore.getState();
+  if (recs.length === 0) return 0;
+  // Bu arada başka bir şey açıldıysa sonuç ona ait değildir.
+  if (!now.radioActive || now.radioPlaylistId !== playlistId) return 0;
+  rememberRecs(recs);
+  const items = spreadByArtist(recs).map((r) => toRecItem(r, playlistId));
+  usePlayerStore.setState((state) => ({ queue: [...state.queue, ...items] }));
+  prefetchNext();
+  return items.length;
+}
+
+/** Kuyruk azaldıysa arka planda tamamla. */
+function topUpQueue(): void {
+  const { queue, queueIndex, radioActive } = usePlayerStore.getState();
+  if (radioActive && queue.length - queueIndex - 1 < TARGET_QUEUE_AHEAD) void feedQueue();
+}
+
+/** Kuyruk sonunda beslenecek bağlam: çalan liste, yoksa Keşfet. */
+function activateRadio(): void {
+  const st = usePlayerStore.getState();
+  if (st.radioActive && st.radioPlaylistId) return;
+  usePlayerStore.setState({
+    radioActive: true,
+    radioPlaylistId: st.current?.playlistId ?? DISCOVERY_ID,
+  });
+}
+
+/**
+ * Kuyruk bitti: kademeleri sırayla dene ve ilk bulduğunu çal. Kullanıcı bu
+ * arada başka bir şey seçerse (yükleme numarası değişir) sessizce çekilir.
+ */
+async function feedAndPlay(): Promise<void> {
+  const token = newLoadToken();
+  wantPlaying = true;
+  waitingForFeed = true;
+  usePlayerStore.setState({ status: "loading", positionMs: 0 });
+  activateRadio();
+  const mine = () => token === currentLoadToken && wantPlaying;
+  const playNextIfAny = (): boolean => {
+    const st = usePlayerStore.getState();
+    if (st.queueIndex + 1 >= st.queue.length) return false;
+    startQueueIndex(st.queueIndex + 1);
+    return true;
+  };
+
+  for (const relaxed of [false, true]) {
+    await feedQueue(relaxed);
+    if (!mine()) return;
+    if (playNextIfAny()) return;
   }
+  // Öneri yok (ağ, kapalı öneri, dar tarz): listenin başına dön.
+  const { queue } = usePlayerStore.getState();
+  const ownTracks = queue.filter((q) => !q.isRecommendation).length;
+  if (navigator.onLine !== false && ownTracks > 1) {
+    useToastStore.getState().show(t("rec.exhausted"), "info");
+    startQueueIndex(0);
+    return;
+  }
+  await recover();
 }
 
 /**
@@ -889,6 +1068,24 @@ async function insertUserQueued(track: Track, where: "next" | "end"): Promise<vo
   scheduleLoadPrefetchOnly();
 }
 
+/** Müziği bitirir (kuyruk sonunda "dur" ayarı, "şarkı bitince dur"). */
+function stopPlayback(): void {
+  wantPlaying = false;
+  newLoadToken();
+  engineLoaded = false;
+  if (isTauri()) invoke("audio_stop").catch(() => {});
+  usePlayerStore.setState({ status: "idle", positionMs: 0 });
+}
+
+/** Duraklatılmış kuyruk kurulurken motordaki eski parça bırakılır. */
+function detachEngine(): void {
+  wantPlaying = false;
+  waitingForFeed = false;
+  newLoadToken();
+  if (engineLoaded && isTauri()) invoke("audio_stop").catch(() => {});
+  engineLoaded = false;
+}
+
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   status: "idle",
   current: null,
@@ -947,10 +1144,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
 
     sleepTimeout = setTimeout(() => {
-      if (isTauri()) invoke("audio_pause").catch(() => {});
+      get().pause();
       clearTimeout(sleepFadeStart);
       clearInterval(sleepFade);
-      set({ status: "paused", sleepTimerEndsAt: null });
+      set({ sleepTimerEndsAt: null });
       restoreVolumeAfterSleep();
     }, ms);
   },
@@ -991,7 +1188,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       error: null,
     });
     scheduleLoad(current, startMs);
-    if (smart) void refillRadio();
+    if (smart) topUpQueue();
   },
 
   // Saf rastgele: listedeki şarkılar karıştırılır, ÖNERİ SERPİŞTİRİLMEZ.
@@ -1045,7 +1242,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   // Keşif modu: playlist yok — tamamen öğrenen algoritmanın önerileriyle ilerler.
-  // Sürekli beslenir (refillRadio radioPlaylistId=DISCOVERY_ID ile çalışır).
+  // Sürekli beslenir (feedQueue radioPlaylistId=DISCOVERY_ID ile çalışır).
   startDiscovery: async (opts) => {
     // Keşif ZATEN çalışıyorsa yeni sıra kurma — mevcut sırayı koru.
     // force:true (Keşfet sayfasındaki "Yeni keşif" / filtre değişimi) bunu deler.
@@ -1297,8 +1494,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   // basılınca kaldığı pozisyondan yüklenir.
   restoreState: (track, positionMs) => {
     const item = toQueueItem(track);
-    hasLoaded = false;
-    resumeMsPending = positionMs;
+    detachEngine();
     set({
       queue: [item],
       queueIndex: 0,
@@ -1318,6 +1514,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (queue.length === 0) return;
     const items = queue.map((i) => ({ ...i, uid: crypto.randomUUID() }));
     const idx = Math.min(Math.max(0, index), items.length - 1);
+    detachEngine();
     set({
       queue: items,
       queueIndex: idx,
@@ -1329,7 +1526,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       radioPlaylistId: null,
       error: null,
     });
-    resumeMsPending = positionMs;
   },
 
   restoreDiscovery: (state) => {
@@ -1340,8 +1536,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (items.length === 0) return;
     const idx = Math.min(Math.max(0, state.queueIndex), items.length - 1);
     const first = items[idx];
-    hasLoaded = false;
-    resumeMsPending = state.positionMs;
+    detachEngine();
     rememberRecs(
       items
         .filter((i) => i.isRecommendation)
@@ -1358,7 +1553,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       radioPlaylistId: DISCOVERY_ID,
       shuffleMode: "smart",
       discoverySeedArtists: state.seedArtists ?? [],
-      // Filtreler de geri gelmeli: yoksa besleme (refillRadio) filtresiz devam
+      // Filtreler de geri gelmeli: yoksa besleme (feedQueue) filtresiz devam
       // eder ve birkaç şarkı sonra seçtiğin tür sessizce kaybolur.
       discoveryFilters: state.filters ?? [],
     });
@@ -1375,123 +1570,105 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   toggle: () => {
-    const { status, current, queue, queueIndex } = get();
-
-    // ⚠️ YÜKLEME SÜRERKEN İKİNCİ BASIŞ (v1.8.5 düzeltmesi).
-    // İlk basış indirmeyi başlatıyor; yavaş bir bağlantıda (Windows'ta sık)
-    // kullanıcı sabırsızlanıp tekrar basınca eski kod `audio_play` çağırıp
-    // durumu "playing" yapıyordu — ama ses motoruna henüz HİÇBİR ŞEY
-    // yüklenmediği için ses gelmiyor, tick de akmıyordu: oynatıcı "çalıyor"
-    // görünüp sessiz kalıyordu. Yükleme bitene kadar basışı yut.
+    const { status } = get();
+    if (status === "playing") {
+      get().pause();
+      return;
+    }
+    // ⚠️ YÜKLEME SÜRERKEN İKİNCİ BASIŞ (v1.8.5 düzeltmesi): yavaş bağlantıda
+    // sabırsız ikinci basış müziği durdurmasın; birkaç saniye sonraki basış
+    // ise "yeniden dene" demektir.
     if (status === "loading") {
-      // ⚠️ AMA SONSUZA KADAR DEĞİL: yükleme takıldıysa (ağ hatası, ölü
-      // yt-dlp süreci) bu erken dönüş oynat tuşunu KALICI olarak öldürüyordu.
-      // Birkaç saniye sonra ikinci basış "yeniden dene" anlamına gelir.
-      const stuckFor = Date.now() - loadingSince;
-      if (stuckFor < 4000) return;
+      // Ağ beklenirken basmak = "vazgeçtim".
+      if (retryTimer) {
+        get().pause();
+        return;
+      }
+      if (Date.now() - loadingSince < 4000 || waitingForFeed) return;
       const again = get().current ?? get().queue[get().queueIndex];
       if (!again) return;
       useToastStore.getState().show(t("player.retrying"), "info");
       scheduleLoad(again, get().positionMs, true);
       return;
     }
+    get().resume();
+  },
 
+  // Kullanıcının durdurması KESİNDİR: süren yükleme ya da yeniden deneme de
+  // müziği başlatamaz.
+  pause: () => {
+    wantPlaying = false;
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    if (isTauri()) invoke("audio_pause").catch(() => {});
+    const { status } = get();
+    if (status === "playing" || status === "loading") set({ status: "paused" });
+  },
+
+  resume: () => {
+    const { status, current, queue, queueIndex } = get();
+    if (status === "playing" || status === "loading") return;
     // Kuyruk var ama `current` boşsa (bazı geri yükleme yolları yalnız kuyruğu
     // kuruyor) play tuşu SESSİZCE hiçbir şey yapmıyordu.
     const item = current ?? queue[queueIndex] ?? queue[0];
     if (!item) return;
     if (!current) set({ current: item });
-
-    if (status === "playing") {
-      if (isTauri()) invoke("audio_pause").catch(() => {});
-      set({ status: "paused" });
+    wantPlaying = true;
+    if (waitingForFeed) {
+      void feedAndPlay();
+    } else if (engineLoaded) {
+      if (isTauri()) invoke("audio_play").catch(() => {});
+      set({ status: "playing" });
+    } else if (loadPending) {
+      // Yükleme hâlâ sürüyor: motor parça gelince çalsın, yeniden indirme.
+      if (isTauri()) invoke("audio_play").catch(() => {});
+      set({ status: "loading" });
     } else {
-      // Henüz hiç yüklenmediyse (açılış resume) kaldığı pozisyondan yükle.
-      if (!hasLoaded) {
-        set({ status: "loading" });
-        scheduleLoad(item, resumeMsPending);
-        resumeMsPending = 0;
-      } else {
-        if (isTauri()) invoke("audio_play").catch(() => {});
-        set({ status: "playing" });
-      }
+      // Motorda bu parça yok (açılış, hata sonrası) → kaldığı konumdan yükle.
+      set({ status: "loading" });
+      scheduleLoad(item, get().positionMs);
     }
   },
 
   next: (reason = "next") => {
-    const endedNaturally = reason === "ended";
     // Crossfade geçişinde reason "ended" gelir: kullanıcı ATLAMADI, şarkı
     // bitti → skip cezası ve mod sinyali yazılmamalı.
     recordOutgoing(get(), reason);
     const { queue, queueIndex, shuffleMode, repeat, radioActive } = get();
-    if (queue.length === 0) return;
-
-    if (repeat === "one") {
-      // Kuyruk dışarıdan değişmiş olabilir (öğe silme / uzak kuyruk devralma):
-      // geçersiz indeks `scheduleLoad(undefined)` ile çökerdi.
-      const cur = queue[queueIndex];
-      if (!cur) return;
-      set({ status: "loading", positionMs: 0 });
-      scheduleLoad(cur);
-      return;
-    }
-
-    let nextIdx: number;
+    const endBehavior = useSettingsStore.getState().queueEndBehavior;
     // ⛔ BUG'DI (v1.9.6): karışık modda "sonraki" HER SEFERİNDE RASTGELE BİR
-    // İNDEKSE atlıyordu. Kuyruk zaten karıştırılmış olduğu hâlde bu, aynı
-    // şarkının kısa sürede tekrar gelmesine ve bazı şarkıların hiç
-    // çalmamasına yol açıyor (kullanıcının şikâyeti: "karışık gerçekten
-    // rastgele değil"). Doğrusu Spotify'ınki gibi RASTGELE SIRA: kuyruk bir
-    // kez karıştırılır, sonra SIRAYLA çalınır; liste bitince (tekrar açıksa)
-    // YENİDEN karıştırılır → her şarkı bir kez, sıra her turda başka.
-    nextIdx = queueIndex + 1;
-    if (shuffleMode === "shuffle" && !radioActive && nextIdx >= queue.length && repeat === "all") {
-      const reshuffled = reshuffleQueue(queue, -1);
-      set({ queue: reshuffled, queueIndex: 0, status: "loading", positionMs: 0 });
-      scheduleLoad(reshuffled[0]);
-      return;
-    }
-    {
-      if (nextIdx >= queue.length) {
-        if (repeat === "all") nextIdx = 0;
-        else if (radioActive) {
-          // Radyo/keşif: kuyruk bitti → besle ve ilk yeni öneriye otomatik geç.
-          set({ status: "loading", positionMs: 0 });
-          refillRadio(true);
-          return;
-        } else {
-          // ⭐ KUYRUK SONU DAVRANIŞI (v1.8.3, Ayarlar → Çalma).
-          // Eskiden tek seçenek vardı: sus. Listeyi bitirince müziğin kesilmesi
-          // yerine öneriyle devam etmek (varsayılan) ya da listeyi baştan
-          // almak artık seçilebiliyor.
-          const behavior = useSettingsStore.getState().queueEndBehavior;
-          if (behavior === "repeat" && queue.length > 0) {
-            nextIdx = 0;
-          } else if (behavior === "recommend") {
-            set({ status: "loading", positionMs: 0, radioActive: true });
-            refillRadio(true);
-            return;
-          } else {
-            if (isTauri()) invoke("audio_stop").catch(() => {});
-            set({ status: "idle", positionMs: 0 });
-            return;
-          }
-        }
-      }
-    }
-    const item = queue[nextIdx];
-    set({
-      queueIndex: nextIdx,
-      current: item,
-      status: "loading",
-      positionMs: 0,
-      durationMs: item.durationMs,
+    // İNDEKSE atlıyordu. Doğrusu Spotify'ınki gibi RASTGELE SIRA: kuyruk bir
+    // kez karıştırılır, sonra SIRAYLA çalınır (bkz. lib/advance.ts nextStep).
+    const step = nextStep({
+      reason,
+      queueLength: queue.length,
+      queueIndex,
+      repeat,
+      shuffleMode,
+      radioActive,
+      endBehavior,
     });
-    scheduleLoad(item, 0, endedNaturally);
-    // Radyo/keşifte sıradaki şarkı sayısı hedefin (20) altına düşünce hemen
-    // tamamla — sırada hep ~20 yüklü şarkı dursun.
-    if (radioActive && queue.length - nextIdx - 1 < TARGET_QUEUE_AHEAD) {
-      refillRadio();
+    // Kullanıcının tuşunda kısa bekleme gerekir (hızlı geçişler tek yükleme
+    // olsun); kendiliğinden geçişte gecikme sessizlik demektir.
+    const immediate = reason !== "next";
+    switch (step.kind) {
+      case "replay":
+        startQueueIndex(queueIndex, immediate);
+        return;
+      case "reshuffle":
+        set({ queue: reshuffleQueue(queue, -1) });
+        startQueueIndex(0, immediate);
+        return;
+      case "feed":
+        void feedAndPlay();
+        return;
+      case "stop":
+        if (queue.length === 0) return;
+        stopPlayback();
+        return;
+      case "play":
+        startQueueIndex(step.index, immediate);
+        topUpQueue();
     }
   },
 
@@ -1665,14 +1842,24 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 let initialized = false;
 // Arka plan modunda pozisyon güncellemesini kısmak için son uygulanan tick zamanı.
 let lastTickApplied = 0;
+const PREPARE_FEED_MS = 45_000;
 export async function initPlayer() {
   if (initialized || !isTauri()) return;
   initialized = true;
 
-  await listen<{ position_ms: number; duration_ms: number; playing: boolean }>(
+  await listen<{
+    position_ms: number;
+    duration_ms: number;
+    playing: boolean;
+    paused: boolean;
+    load_id: number;
+  }>(
     "playback-tick",
     (e) => {
-      const { position_ms, duration_ms, playing } = e.payload;
+      const { position_ms, duration_ms, playing, paused, load_id } = e.payload;
+      // Eski parçanın (ya da boş motorun) tick'i yeni seçimi ETKİLEMEZ.
+      if (load_id !== currentLoadToken) return;
+      if (!playing && !paused) return;
       const s = usePlayerStore.getState();
       const patch: Partial<PlayerState> = {};
       // Arka plandayken (odak yok) pozisyon güncellemesini en fazla saniyede 1
@@ -1687,12 +1874,30 @@ export async function initPlayer() {
       if (duration_ms > 0) patch.durationMs = duration_ms;
       if (playing) {
         patch.status = "playing";
-        consecutiveErrors = 0; // başarılı çalma → hata sayaçlarını sıfırla
-        loadFailCount = 0;
-      } else if (s.status === "playing") patch.status = "paused";
+        notePlaying(); // başarılı çalma → hata sayaçlarını sıfırla
+      } else {
+        clearTimeout(loadWatchdog);
+        if (s.status !== "paused") patch.status = "paused";
+      }
       usePlayerStore.setState(patch);
       // Çalarken pozisyonu periyodik kaydet (kaldığın yerden devam).
       if (playing) persistPlaybackState();
+
+      // Kuyruğun son parçası bitmek üzere ve ardından öneri gelecek: ŞİMDİ
+      // hazırla ki bitince beklenmesin.
+      if (
+        playing &&
+        duration_ms > 0 &&
+        duration_ms - position_ms < PREPARE_FEED_MS &&
+        s.queueIndex === s.queue.length - 1 &&
+        !s.radioActive &&
+        !s.sleepAfterTrack &&
+        s.repeat === "off" &&
+        useSettingsStore.getState().queueEndBehavior === "recommend"
+      ) {
+        activateRadio();
+        topUpQueue();
+      }
 
       // ⭐ CROSSFADE: parça bitmeye "fade süresi" kala sıradakine GEÇ.
       // `track-ended` beklenirse geçiş sert olur; erken geçince ses motoru
@@ -1733,16 +1938,15 @@ export async function initPlayer() {
       .show(t("player.poorOutput", { info: e.payload }), "error");
   });
 
-  await listen("track-ended", () => {
+  await listen<number>("track-ended", (e) => {
+    // Yeni parça inerken eskisi bitti: seçim zaten yapıldı, atlama.
+    if (e.payload !== currentLoadToken) return;
+    engineLoaded = false;
     const st = usePlayerStore.getState();
     // "Şarkı bitince dur": sıradakine geçme, burada bitir.
     if (st.sleepAfterTrack) {
-      if (isTauri()) invoke("audio_stop").catch(() => {});
-      usePlayerStore.setState({
-        status: "idle",
-        positionMs: 0,
-        sleepAfterTrack: false,
-      });
+      stopPlayback();
+      usePlayerStore.setState({ sleepAfterTrack: false });
       return;
     }
     st.next("ended");
@@ -1768,36 +1972,19 @@ export async function initPlayer() {
     }
   );
 
-  await listen<string>("playback-loading", () => {
-    usePlayerStore.setState({ status: "loading" });
-  });
+  await listen<{ message: string; loadId: number }>("playback-error", (e) =>
+    handleFailure(e.payload.loadId, e.payload.message)
+  );
 
-  const FAILED_TOAST_MS = 9000;
-  await listen<string>("playback-error", (e) => {
-    consecutiveErrors++;
-    const s = usePlayerStore.getState();
-    // Bozuk/çalınamayan şarkıyı atla (kuyruk takılmasın); art arda 3 hatadan
-    // sonra dur ki sonsuz döngü olmasın.
-    if (consecutiveErrors <= 3 && s.queue.length > 1) {
-      // Sebep de söylensin ve okunacak kadar kalsın (eskiden 4 sn'de giden
-      // genel "çalınamadı" yazıyordu; Windows'ta teşhisi zorlaştırıyordu).
-      const reason = (e.payload ?? "").split("\n")[0].slice(0, 140);
-      useToastStore
-        .getState()
-        .show(
-          t("player.trackFailed") + (reason ? ` — ${reason}` : ""),
-          "error",
-          undefined,
-          FAILED_TOAST_MS
-        );
-      suppressMoodSignal();
-      s.next();
-    } else {
-      useToastStore
-        .getState()
-        .show(t("player.playFailed") + (e.payload ? `: ${e.payload}` : ""), "error");
-      usePlayerStore.setState({ status: "idle", error: e.payload });
-    }
+  // Ağ geri geldi → beklemeyi bitir, hemen dene.
+  window.addEventListener("online", retryNow);
+
+  // Eşitleme ayarı çalarken değişirse çalan parçaya da uygulansın.
+  let normalize = useSettingsStore.getState().normalizeVolume;
+  useSettingsStore.subscribe((st) => {
+    if (st.normalizeVolume === normalize) return;
+    normalize = st.normalizeVolume;
+    void reapplyGain();
   });
 
   // --- OS MEDYA OTURUMU (asıl medya tuşu yolu) ---
@@ -1808,8 +1995,14 @@ export async function initPlayer() {
   await listen<string>("media-control", (e) => {
     const p = usePlayerStore.getState();
     switch (e.payload) {
+      // ⚠️ "play" ve "pause" YÖNLÜDÜR: ikisi de toggle'a bağlıyken duraklatılmış
+      // müzik "pause" ile BAŞLIYORDU (kulaklık çıkarınca, telefon görüşmesinde).
       case "play":
+        p.resume();
+        break;
       case "pause":
+        p.pause();
+        break;
       case "toggle":
         p.toggle();
         break;
@@ -1820,7 +2013,7 @@ export async function initPlayer() {
         p.prev();
         break;
       case "stop":
-        if (p.status === "playing") p.toggle();
+        p.pause();
         break;
     }
   });
@@ -1879,5 +2072,3 @@ function syncMediaSession(item: QueueItem | null, status: PlaybackStatus) {
   }).catch(() => {});
 }
 
-// Art arda çalma hatası sayacı (otomatik atlamada sonsuz döngüyü önler).
-let consecutiveErrors = 0;

@@ -74,12 +74,11 @@ const tr = {
   "player.undo": "Geri al",
   "player.voteCooldown": "Bu şarkı için {mins} dk sonra tekrar oy verebilirsin",
   "player.trackFailed": "Şarkı çalınamadı, atlanıyor",
-  "player.loadStuck": "Şarkı yüklenemedi (zaman aşımı) — tekrar dene",
+  "player.loadStuck": "Şarkı yüklenemedi (zaman aşımı)",
+  "player.waitingRetry": "Bağlantı bekleniyor, müzik kendiliğinden sürecek",
   "player.retrying": "Yeniden deneniyor…",
   "player.poorOutput":
     "Ses çıkışın düşük kalitede açıldı ({info}). Kulaklığın sohbet/mikrofon modunda olabilir — mikrofonu kullanan uygulamayı kapatıp şarkıyı yeniden başlat.",
-  "player.loadFailed": "Şarkı yüklenemedi, atlanıyor",
-  "player.playFailed": "Şarkı çalınamadı",
   "player.smartShuffleNeedsList": "Akıllı karışık için bir listeden çal",
   "player.discoveryShuffleLocked": "Keşfet zaten akıllı öneriyle çalıyor",
 
@@ -1021,12 +1020,11 @@ const en: Record<TrKey, string> = {
   "player.undo": "Undo",
   "player.voteCooldown": "You can vote on this track again in {mins} min",
   "player.trackFailed": "Couldn't play the track, skipping",
-  "player.loadStuck": "Track didn't load (timed out) — try again",
+  "player.loadStuck": "Track didn't load (timed out)",
+  "player.waitingRetry": "Waiting for the connection, music will resume by itself",
   "player.retrying": "Retrying…",
   "player.poorOutput":
     "Your audio output opened at low quality ({info}). Your headset may be in chat/mic mode — close the app using the mic and restart the track.",
-  "player.loadFailed": "Couldn't load the track, skipping",
-  "player.playFailed": "Couldn't play the track",
   "player.smartShuffleNeedsList": "Play from a playlist to use smart shuffle",
   "player.discoveryShuffleLocked": "Discover already plays with smart recommendations",
 
