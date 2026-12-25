@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   Sparkles,
-  Clock,
   Radio,
   ListMusic,
   History,
@@ -19,8 +18,7 @@ import { getPlaylistTracks } from "../lib/playlists";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { usePlaylistStore } from "../store/usePlaylistStore";
 import { useAppStore } from "../store/useAppStore";
-import { useT, dayNameOf } from "../lib/i18n";
-import { useSettingsStore } from "../store/useSettingsStore";
+import { useT } from "../lib/i18n";
 import { otherDevicePlayback, type DevicePlayback } from "../lib/nowPlaying";
 import { formatMs } from "../lib/format";
 
@@ -28,9 +26,7 @@ import { formatMs } from "../lib/format";
 // listelerine hızlı erişim + tek tıkla Resonance Radyosu (M4).
 export default function HomeView() {
   const t = useT();
-  const lang = useSettingsStore((s) => s.language);
-  const now = new Date();
-  const hour = now.getHours();
+  const hour = new Date().getHours();
   const greeting =
     hour < 6
       ? t("home.goodNight")
@@ -96,30 +92,14 @@ export default function HomeView() {
 
   return (
     <div className="flex h-full flex-col overflow-y-auto">
-      <ViewHeader
-        title={greeting}
-        subtitle={t("home.subtitle")}
-      />
+      <ViewHeader title={greeting} />
 
       <div className="px-8 pb-10">
-        {/* Bağlam şeridi */}
-        <div className="flex items-center gap-3 rounded-lg border border-border bg-surface/60 px-5 py-3.5">
-          <Clock size={18} className="shrink-0 text-accent" />
-          <p className="text-sm text-muted">
-            {t("home.contextHint", {
-              time: `${String(hour).padStart(2, "0")}:${String(
-                now.getMinutes()
-              ).padStart(2, "0")}`,
-              day: dayNameOf(lang, now.getDay()),
-            })}
-          </p>
-        </div>
-
         {/* ⭐ ŞU AN SANA GÖRE (v1.8.1): saat profilinin tahmini + tek tıkla
             o tarzda keşif. Ana sayfa bugüne kadar yalnız GEÇMİŞİ (son çalınan,
             listeler) gösteriyordu; modelin öğrendiği şey hiç görünmüyordu. */}
         {predicted.length > 0 && (
-          <div className="mt-4 rounded-xl border border-accent/25 bg-accent/[0.07] p-4">
+          <div className="mb-4 rounded-xl border border-accent/25 bg-accent/[0.07] p-4">
             <div className="flex items-center gap-2 text-xs text-accent">
               <Sparkles size={13} />
               {t("home.forNow")}
@@ -163,7 +143,7 @@ export default function HomeView() {
               );
               setOther(null);
             }}
-            className="group mt-4 flex w-full items-center gap-4 rounded-xl border border-border bg-surface px-4 py-3 text-left transition-colors hover:border-accent"
+            className="group flex w-full items-center gap-4 rounded-xl border border-border bg-surface px-4 py-3 text-left transition-colors hover:border-accent"
           >
             <div className="h-12 w-12 shrink-0 overflow-hidden rounded bg-surface-2">
               {other.thumbnail && (
@@ -190,7 +170,7 @@ export default function HomeView() {
             Keşfet'in gerçekten işe yarayıp yaramadığını görmenin en somut yolu
             — ve beğendiklerini listeye almanın hızlı yolu. */}
         {fresh.length > 0 && (
-          <section className="mt-8">
+          <section className="mt-8 first:mt-0">
             <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-faint">
               <Compass size={13} /> {t("home.weekDiscoveries")}
             </div>
@@ -218,7 +198,7 @@ export default function HomeView() {
 
         {/* Son çalınanlar */}
         {recent.length > 0 && (
-          <section className="mt-8">
+          <section className="mt-8 first:mt-0">
             <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-faint">
               <History size={13} /> {t("home.recent")}
             </div>
@@ -240,7 +220,7 @@ export default function HomeView() {
 
         {/* Çalma listeleri */}
         {playlists.length > 0 && (
-          <section className="mt-8">
+          <section className="mt-8 first:mt-0">
             <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-faint">
               <ListMusic size={13} /> {t("home.yourPlaylists")}
             </div>

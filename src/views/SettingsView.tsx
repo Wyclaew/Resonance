@@ -61,9 +61,6 @@ const categories = [
 
 type CatId = (typeof categories)[number]["id"];
 
-/** Bundan uzun açıklamalar (?) düğmesine taşınır. */
-const LONG_DESC = 72;
-
 function SettingRow({
   label,
   description,
@@ -82,21 +79,12 @@ function SettingRow({
       }`}
     >
       <div className="min-w-0">
-        {/* ⭐ UZUN AÇIKLAMA (?) DÜĞMESİNDE (v1.9.6): eskiden her açıklama
-            satırın altında dururdu; Ayarlar bir metin duvarına dönüyordu.
-            Kısa olanlar yerinde kalır, uzunlar üstüne gelince balonla açılır
-            (balon portal ile çizilir → hiçbir kabın içinde kesilmez). */}
+        {/* Açıklama yalnız (?) düğmesinde: satır altında metin durmaz. Adından
+            ne yaptığı anlaşılan ayara açıklama hiç verilmez. */}
         <div className="flex items-center gap-1.5">
           <div className="text-sm font-medium">{label}</div>
-          {description && description.length > LONG_DESC && (
-            <InfoHint text={description} />
-          )}
+          {description && <InfoHint text={description} />}
         </div>
-        {description && description.length <= LONG_DESC && (
-          <div className="mt-0.5 text-xs leading-relaxed text-muted">
-            {description}
-          </div>
-        )}
       </div>
       <div className="shrink-0">{children}</div>
     </div>
@@ -118,7 +106,6 @@ function BlockedArtists() {
         <div className="text-[11px] font-semibold uppercase tracking-wider text-faint">
         {t("settings.blockedHeader")}
       </div>
-        <InfoHint text={t("settings.blockedDesc")} />
       </div>
       <div className="flex flex-wrap gap-1.5">
         {list.map((a) => (
@@ -147,10 +134,6 @@ function AlgorithmSettings() {
 
   return (
     <div className="max-w-2xl">
-      <p className="mb-4 text-sm leading-relaxed text-muted">
-        {t("settings.recIntro")}
-      </p>
-
       <SettingRow
         label={t("settings.recTitle")}
         description={t("settings.recDesc")}
@@ -167,7 +150,6 @@ function AlgorithmSettings() {
 
       <SettingRow
         label={t("settings.recYouTube")}
-        description={t("settings.recYouTubeDesc")}
         disabled={!s.recEnabled}
       >
         <Toggle
@@ -179,7 +161,6 @@ function AlgorithmSettings() {
 
       <SettingRow
         label={t("settings.recLibrary")}
-        description={t("settings.recLibraryDesc")}
         disabled={!s.recEnabled}
       >
         <Toggle
@@ -257,7 +238,6 @@ function ProblemLog() {
           <div className="text-[11px] font-semibold uppercase tracking-wider text-faint">
             {t("settings.problems")}
           </div>
-          <InfoHint text={t("settings.problemsDesc")} />
         </div>
         {problems.length > 0 && (
           <button
@@ -344,12 +324,9 @@ function IntegrationsSettings() {
       <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-faint">
         YouTube
       </div>
-      <p className="mb-4 text-sm leading-relaxed text-muted">
-        {t("settings.ytCookiesIntro")}
-      </p>
       <SettingRow
         label={t("settings.cookiesBrowser")}
-        description={t("settings.cookiesBrowserDesc")}
+        description={t("settings.ytCookiesIntro")}
       >
         <div className="relative">
           <select
@@ -396,7 +373,6 @@ function IntegrationsSettings() {
 
       <SettingRow
         label={t("settings.diagnose")}
-        description={t("settings.diagnoseDesc")}
       >
         <button
           onClick={runDiagnostics}
@@ -423,16 +399,13 @@ function IntegrationsSettings() {
         </div>
       )}
 
-      <div className="mt-6 mb-2 text-[11px] font-semibold uppercase tracking-wider text-faint">
-        Spotify
+      <div className="mt-6 mb-2 flex items-center gap-1.5">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-faint">
+          Spotify
+        </div>
+        <InfoHint text={`${t("settings.spotifyOptional")} ${t("settings.spotifyKeysHelp")}`} />
       </div>
-      <p className="mb-4 text-sm leading-relaxed text-muted">
-        {t("settings.spotifyIntro")}
-      </p>
-      <p className="mb-4 text-sm leading-relaxed text-muted">
-        {t("settings.spotifyOptional")} {t("settings.spotifyKeysHelp")}
-      </p>
-      <SettingRow label="Client ID" description={t("settings.clientIdDesc")}>
+      <SettingRow label="Client ID">
         <input
           value={spotifyClientId}
           onChange={(e) => update("spotifyClientId", e.target.value.trim())}
@@ -475,7 +448,7 @@ function EqualizerSettings() {
   const dim = eq.enabled ? "" : "opacity-50";
   return (
     <>
-      <SettingRow label={t("settings.eq")} description={t("settings.eqDesc")}>
+      <SettingRow label={t("settings.eq")}>
         <Toggle
           checked={eq.enabled}
           onChange={(v) => commit({ ...eq, enabled: v })}
@@ -585,7 +558,6 @@ function PlaybackSettings() {
     <div className="max-w-2xl">
       <SettingRow
         label={t("settings.rememberVolume")}
-        description={t("settings.rememberVolumeDesc")}
       >
         <Toggle
           checked={s.rememberVolume}
@@ -603,7 +575,6 @@ function PlaybackSettings() {
       </SettingRow>
       <SettingRow
         label={t("settings.queueEnd")}
-        description={t("settings.queueEndDesc")}
       >
         <select
           value={s.queueEndBehavior}
@@ -622,7 +593,6 @@ function PlaybackSettings() {
       </SettingRow>
       <SettingRow
         label={t("settings.sleepFade")}
-        description={t("settings.sleepFadeDesc")}
       >
         <select
           value={s.sleepFadeSeconds}
@@ -666,7 +636,6 @@ function PlaybackSettings() {
       <EqualizerSettings />
       <SettingRow
         label={t("settings.autostart")}
-        description={t("settings.autostartDesc")}
       >
         <Toggle checked={autostart} onChange={toggleAutostart} />
       </SettingRow>
@@ -791,7 +760,6 @@ function StorageSettings() {
       </SettingRow>
       <SettingRow
         label={t("settings.downloadsKept")}
-        description={t("settings.downloadsKeptDesc")}
       >
         <span className="tnum text-sm text-muted">
           {formatBytes(dlBytes)} ·{" "}
@@ -831,7 +799,6 @@ function ShortcutsSettings() {
   const t = useT();
   return (
     <div className="max-w-2xl">
-      <p className="mb-4 text-sm text-muted">{t("settings.scIntro")}</p>
       {SHORTCUTS.map(([k, d]) => (
         <div
           key={d}
@@ -843,7 +810,6 @@ function ShortcutsSettings() {
           </kbd>
         </div>
       ))}
-      <p className="mt-4 text-xs text-faint">{t("settings.scNote")}</p>
     </div>
   );
 }
@@ -883,7 +849,6 @@ function AppearanceSettings() {
     <div className="max-w-2xl">
       <SettingRow
         label={t("settings.accentColor")}
-        description={t("settings.accentColorDesc")}
       >
         <div className="flex items-center gap-2">
           {ACCENTS.map((a) => (
@@ -1038,7 +1003,6 @@ function DataSettings() {
 
   return (
     <div className="max-w-2xl">
-      <p className="mb-4 text-sm leading-relaxed text-muted">{t("data.intro")}</p>
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={exportData}
@@ -1061,6 +1025,7 @@ function DataSettings() {
           hidden
           onChange={onImportFile}
         />
+        <InfoHint text={t("data.intro")} />
       </div>
       {savedPath && (
         <p className="mt-3 break-all text-xs text-up">{t("data.saved", { path: savedPath })}</p>
@@ -1203,9 +1168,6 @@ function AboutSettings() {
           </div>
         </div>
       </div>
-      <p className="mt-4">{t("about.tagline")}</p>
-      <p className="mt-3 text-faint">{t("about.disclaimer")}</p>
-      <p className="mt-3 text-faint">{t("about.builtWith")}</p>
 
       {/* ⭐ Elle güncelleme denetimi. Otomatik denetim açılışta zaten yapılıyor;
           bu, "yeni sürüm çıktı mı?" diye merak edildiğinde bakılacak yer. */}

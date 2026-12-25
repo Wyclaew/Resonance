@@ -126,9 +126,7 @@ export default function ProfileMenu({ collapsed }: { collapsed: boolean }) {
         data-tour="profile"
         onClick={() => setOpen((v) => !v)}
         title={collapsed ? email ?? t("profile.title") : undefined}
-        className={`group relative mb-0.5 flex w-full items-center rounded-md text-sm transition-colors ${
-          collapsed ? "justify-center px-0 py-2" : "gap-2.5 px-2 py-2"
-        } ${
+        className={`group relative mb-0.5 flex w-full items-center gap-2.5 rounded-md py-2 pl-[11px] pr-2 text-sm transition-colors ${
           open ||
           view === "account" ||
           view === "stats" ||
@@ -138,30 +136,29 @@ export default function ProfileMenu({ collapsed }: { collapsed: boolean }) {
             : "text-muted hover:bg-surface hover:text-text"
         }`}
       >
-        <Avatar size={collapsed ? 22 : 26} />
-        {!collapsed && (
-          <>
-            <span className="min-w-0 flex-1 text-left">
-              <span className="block truncate text-[13px] font-medium text-text">
-                {email ?? t("profile.local")}
-              </span>
-              <span className="flex items-center gap-1 text-[11px] text-muted">
-                {signedIn ? (
-                  <Cloud size={10} className="shrink-0 text-accent" />
-                ) : (
-                  <CloudOff size={10} className="shrink-0" />
-                )}
-                <span className="truncate">{syncLabel}</span>
-              </span>
+        <Avatar size={26} />
+        {/* Dar hâlde de DOM'da: yalnız solar (bkz. Sidebar.tsx). */}
+        <span className="sidebar-label flex min-w-0 flex-1 items-center gap-2.5">
+          <span className="min-w-0 flex-1 text-left">
+            <span className="block truncate text-[13px] font-medium text-text">
+              {email ?? t("profile.local")}
             </span>
-            <ChevronUp
-              size={14}
-              className={`shrink-0 text-faint transition-transform ${
-                open ? "" : "rotate-180"
-              }`}
-            />
-          </>
-        )}
+            <span className="flex items-center gap-1 text-[11px] text-muted">
+              {signedIn ? (
+                <Cloud size={10} className="shrink-0 text-accent" />
+              ) : (
+                <CloudOff size={10} className="shrink-0" />
+              )}
+              <span className="truncate">{syncLabel}</span>
+            </span>
+          </span>
+          <ChevronUp
+            size={14}
+            className={`shrink-0 text-faint transition-transform ${
+              open ? "" : "rotate-180"
+            }`}
+          />
+        </span>
       </button>
 
       <Popover anchor={boxRef} open={open} onClose={() => setOpen(false)} placement="up" align="start" width={248} className="!p-0">

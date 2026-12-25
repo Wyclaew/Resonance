@@ -1,30 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Play,
   ListMusic,
   Trash2,
-  Palette,
   Check,
-  ListOrdered,
-  Share2,
   Copy,
   DownloadCloud,
-  CircleCheck,
   Loader2,
   Search,
   X,
-  ChevronDown,
-  Shuffle,
-  Sparkles,
-  ArrowDownUp,
-  CheckSquare,
   Plus,
-  Folder as FolderIcon,
 } from "lucide-react";
 import ViewHeader from "../components/ViewHeader";
 import Mosaic from "../components/Mosaic";
 import Popover from "../components/Popover";
 import DuplicatesDialog from "../components/DuplicatesDialog";
+import PlayMenu from "../components/PlayMenu";
+import PlayingBars from "../components/PlayingBars";
+import PlaylistMoreMenu, { type SortMode } from "../components/PlaylistMoreMenu";
+import { loadPlayMode, savePlayMode, type PlayMode } from "../lib/playMode";
+import { usePlayingList } from "../lib/usePlayingList";
 import PlaylistStyleDialog from "../components/PlaylistStyleDialog";
 import { getPlaylistStyle, hasStyle } from "../lib/playlistProfile";
 import { filterById } from "../lib/filters";
@@ -32,7 +26,6 @@ import { findDuplicates } from "../lib/duplicates";
 import TrackRow from "../components/TrackRow";
 import KarmaControl from "../components/KarmaControl";
 import type { Playlist, PlaylistTrack } from "../types";
-import type { TrKey } from "../lib/i18n";
 import { encodePlaylist } from "../lib/share";
 import { useLibraryStore } from "../store/useLibraryStore";
 import { useT } from "../lib/i18n";
@@ -47,35 +40,6 @@ import { onRemoteApplied } from "../lib/sync/engine";
 import { KARMA_EVENT } from "../lib/vote";
 import { LIBRARY_CHANGED_EVENT } from "../lib/placeholderRepair";
 import { useToastStore } from "../store/useToastStore";
-
-type SortMode =
-  | "manual"
-  | "karma"
-  | "title"
-  | "artist"
-  | "addedNew"
-  | "addedOld"
-  | "duration";
-
-const SORT_MODES: SortMode[] = [
-  "manual",
-  "karma",
-  "title",
-  "artist",
-  "addedNew",
-  "addedOld",
-  "duration",
-];
-
-const SORT_LABELS: Record<SortMode, TrKey> = {
-  manual: "playlist.sortManualShort",
-  karma: "playlist.karma",
-  title: "playlist.sortTitleAz",
-  artist: "playlist.sortArtistAz",
-  addedNew: "playlist.sortAddedNew",
-  addedOld: "playlist.sortAddedOld",
-  duration: "playlist.sortDuration",
-};
 
 /** Görüntüleme sırası — DB'deki sırayı DEĞİŞTİRMEZ (elle sıra korunur). */
 function applySort(tracks: PlaylistTrack[], mode: SortMode): PlaylistTrack[] {
@@ -155,88 +119,6 @@ function MultiAddToPlaylist({
   );
 }
 
-/** Listeyi klasöre taşı: var olanlardan seç ya da yeni klasör adı yaz. */
-function FolderMenu({
-  current,
-  folders,
-  onPick,
-}: {
-  current?: string;
-  folders: string[];
-  onPick: (name: string) => Promise<void>;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState("");
-  const anchorRef = useRef<HTMLDivElement>(null);
-
-  return (
-    <div className="relative" ref={anchorRef}>
-      <button
-        onClick={() => setOpen((v) => !v)}
-        title={t("playlist.folder")}
-        className={`flex items-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-medium transition-colors ${
-          current ? "bg-surface-2 text-accent" : "text-muted hover:bg-surface hover:text-text"
-        }`}
-      >
-        <FolderIcon size={15} />
-        <span className="max-w-[8rem] truncate">{current || t("playlist.folder")}</span>
-      </button>
-      <Popover anchor={anchorRef} open={open} onClose={() => setOpen(false)} width={240} placement="down">
-            <button
-              onClick={() => {
-                setOpen(false);
-                void onPick("");
-              }}
-              className="block w-full rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-surface-2"
-            >
-              {t("playlist.folderNone")}
-            </button>
-            {folders.map((f) => (
-              <button
-                key={f}
-                onClick={() => {
-                  setOpen(false);
-                  void onPick(f);
-                }}
-                className={`block w-full truncate rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-surface-2 ${
-                  f === current ? "text-accent" : ""
-                }`}
-              >
-                {f}
-              </button>
-            ))}
-            <div className="mt-1 flex items-center gap-1.5 border-t border-border pt-2">
-              <input
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && draft.trim()) {
-                    setOpen(false);
-                    void onPick(draft.trim());
-                    setDraft("");
-                  }
-                }}
-                placeholder={t("playlist.folderNew")}
-                className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1 text-sm outline-none focus:border-accent"
-              />
-              <button
-                disabled={!draft.trim()}
-                onClick={() => {
-                  setOpen(false);
-                  void onPick(draft.trim());
-                  setDraft("");
-                }}
-                className="rounded-md bg-accent px-2 py-1 text-xs font-medium text-bg disabled:opacity-40"
-              >
-                {t("common.add")}
-              </button>
-            </div>
-      </Popover>
-    </div>
-  );
-}
-
 export default function PlaylistView({ playlistId }: { playlistId: string | null }) {
   const t = useT();
   const [meta, setMeta] = useState<Playlist | null>(null);
@@ -257,19 +139,19 @@ export default function PlaylistView({ playlistId }: { playlistId: string | null
   // ⚠️ "Çıkış tarihi" YOK: YouTube'dan gelen parçalarda yayın tarihi
   // tutulmuyor (ayrı bir istek gerektirirdi) — en yakın karşılığı "eklenme".
   const [sortMode, setSortMode] = useState<SortMode>("manual");
-  const [sortOpen, setSortOpen] = useState(false);
-  const sortRef = useRef<HTMLDivElement>(null);
   // Çoklu seçim: kip açıkken satıra tıklamak seçer, Shift aralık seçer.
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const lastPicked = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
+  const [playMode, setPlayMode] = useState<PlayMode>("ordered");
   const dragIndex = useRef<number | null>(null);
   const [dragging, setDragging] = useState<number | null>(null);
 
   const current = usePlayerStore((s) => s.current);
   const status = usePlayerStore((s) => s.status);
+  const { playingId, moving } = usePlayingList();
   const playNow = usePlayerStore((s) => s.playNow);
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const startSmartShuffle = usePlayerStore((s) => s.startSmartShuffle);
@@ -318,10 +200,13 @@ export default function PlaylistView({ playlistId }: { playlistId: string | null
       return;
     }
     if (!silent) setLoading(true);
-    const [m, t] = await Promise.all([
+    const [m, t, mode] = await Promise.all([
       pl.getPlaylist(playlistId),
       pl.getPlaylistTracks(playlistId),
+      // Okunamazsa liste yine açılsın; tür sırayla sayılır.
+      loadPlayMode(playlistId).catch(() => "ordered" as const),
     ]);
+    setPlayMode(mode);
     setMeta(m);
     setTracks(t);
     setLoading(false);
@@ -349,6 +234,22 @@ export default function PlaylistView({ playlistId }: { playlistId: string | null
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playlistId]);
+
+  /** Seçilen türle çalar ve türü bu liste için hatırlar. */
+  function playAs(mode: PlayMode) {
+    if (!playlistId || tracks.length === 0) return;
+    setPlayMode(mode);
+    savePlayMode(playlistId, mode).catch((e) =>
+      console.error("[resonance] oynatma türü kaydedilemedi:", e)
+    );
+    if (mode === "shuffle") playShuffled(tracks, playlistId);
+    else if (mode === "smart") void startSmartShuffle(tracks, playlistId);
+    else {
+      // playNow alt bardaki karışık modunu korur; "sırayla" açıkça seçildi.
+      usePlayerStore.setState({ shuffleMode: "off" });
+      playNow(tracks[0], tracks, playlistId);
+    }
+  }
 
   function startRename() {
     if (!meta) return;
@@ -587,11 +488,21 @@ export default function PlaylistView({ playlistId }: { playlistId: string | null
             </h1>
           )}
           <p className="mt-1 truncate text-sm text-muted">
+            {playlistId === playingId && (
+              <PlayingBars moving={moving} size={12} className="mr-2" />
+            )}
             {t("playlist.trackCount", { count: tracks.length })}
             {totalMinutes > 0 ? ` · ${t("playlist.totalMinutes", { n: totalMinutes })}` : ""}
             {downloadedCount > 0
               ? ` · ${t("playlist.downloadedCount", { n: downloadedCount })}`
               : ""}
+            {batch && (
+              <span className="text-accent">
+                {" · "}
+                <Loader2 size={12} className="mr-1 inline animate-spin" />
+                {batch.done}/{batch.total}
+              </span>
+            )}
             {dupGroups.length > 0 && (
               <>
                 {" · "}
@@ -637,123 +548,35 @@ export default function PlaylistView({ playlistId }: { playlistId: string | null
         <div className="flex flex-wrap items-center justify-end gap-1 [&_button]:whitespace-nowrap">
           <PlayMenu
             disabled={tracks.length === 0}
-            onOrdered={() => playNow(tracks[0], tracks, playlistId)}
-            onShuffle={() => playShuffled(tracks, playlistId)}
-            onSmart={() => void startSmartShuffle(tracks, playlistId)}
+            mode={playMode}
+            onPlay={playAs}
           />
-          <button
-            onClick={downloadAll}
-            disabled={tracks.length === 0 || allDownloaded || !!batch}
-            title={
-              allDownloaded
-                ? t("playlist.allDownloaded")
-                : t("playlist.downloadAll")
-            }
-            className={`mr-1 flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-medium transition-colors disabled:opacity-40 ${
-              allDownloaded
-                ? "text-up"
-                : "text-muted hover:bg-surface hover:text-text"
-            }`}
-          >
-            {batch ? (
-              <>
-                <Loader2 size={16} className="animate-spin" />
-                {batch.done}/{batch.total}
-              </>
-            ) : allDownloaded ? (
-              <>
-                <CircleCheck size={16} /> {t("playlist.downloadedAll")}
-              </>
-            ) : (
-              <>
-                <DownloadCloud size={16} /> {t("playlist.downloadAllBtn")}
-              </>
-            )}
-          </button>
-          <div className="relative" ref={sortRef}>
-            <button
-              onClick={() => setSortOpen((v) => !v)}
-              title={t("playlist.sortTitle")}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-medium transition-colors ${
-                sortMode === "manual"
-                  ? "text-muted hover:bg-surface hover:text-text"
-                  : "bg-surface-2 text-accent"
-              }`}
-            >
-              <ArrowDownUp size={15} />
-              {t(SORT_LABELS[sortMode])}
-            </button>
-            <Popover anchor={sortRef} open={sortOpen} onClose={() => setSortOpen(false)} width={224} placement="down">
-                  {SORT_MODES.map((m) => (
-                    <button
-                      key={m}
-                      onClick={() => {
-                        setSortMode(m);
-                        setSortOpen(false);
-                      }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-surface-2 ${
-                        sortMode === m ? "text-accent" : "text-text"
-                      }`}
-                    >
-                      {t(SORT_LABELS[m])}
-                      {sortMode === m && <Check size={14} />}
-                    </button>
-                  ))}
-                  <p className="px-2.5 pb-1 pt-2 text-[11px] leading-relaxed text-faint">
-                    {t("playlist.sortNote")}
-                  </p>
-            </Popover>
-          </div>
-          <button
-            onClick={() => {
+          <PlaylistMoreMenu
+            empty={tracks.length === 0}
+            allDownloaded={allDownloaded}
+            downloading={!!batch}
+            onDownloadAll={() => void downloadAll()}
+            sortMode={sortMode}
+            onSort={setSortMode}
+            selectMode={selectMode}
+            onToggleSelect={() => {
               setSelectMode((v) => !v);
               setSelected(new Set());
             }}
-            title={t("playlist.selectMode")}
-            className={`flex items-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-medium transition-colors ${
-              selectMode
-                ? "bg-surface-2 text-accent"
-                : "text-muted hover:bg-surface hover:text-text"
-            }`}
-          >
-            <CheckSquare size={15} />
-            {t("playlist.selectMode")}
-          </button>
-          <FolderMenu
-            current={meta?.folder}
+            folder={meta?.folder}
             folders={folders}
-            onPick={async (name) => {
-              if (!playlistId) return;
+            onFolder={async (name) => {
               await pl.setPlaylistFolder(playlistId, name);
               setMeta((m) => (m ? { ...m, folder: name || undefined } : m));
               await refreshPlaylists();
             }}
-          />
-          <button
-            onClick={() => setStyleOpen(true)}
-            title={t("plStyle.button")}
-            className="grid h-9 w-9 place-items-center rounded-md text-muted hover:bg-surface hover:text-text"
-          >
-            <Palette size={16} />
-          </button>
-          <button
-            onClick={() => {
+            onStyle={() => setStyleOpen(true)}
+            onShare={() => {
               setCopied(false);
               setShareOpen(true);
             }}
-            disabled={tracks.length === 0}
-            title={t("playlist.share")}
-            className="grid h-9 w-9 place-items-center rounded-md text-muted hover:bg-surface hover:text-text disabled:opacity-30"
-          >
-            <Share2 size={16} />
-          </button>
-          <button
-            onClick={() => setConfirmDelete(true)}
-            title={t("playlist.deleteList")}
-            className="grid h-9 w-9 place-items-center rounded-md text-muted hover:bg-surface hover:text-down"
-          >
-            <Trash2 size={16} />
-          </button>
+            onDelete={() => setConfirmDelete(true)}
+          />
         </div>
       </header>
 
@@ -947,7 +770,7 @@ export default function PlaylistView({ playlistId }: { playlistId: string | null
                 onClick={doDelete}
                 className="flex items-center gap-1.5 rounded-md bg-down px-3 py-1.5 text-sm font-medium text-bg hover:opacity-90"
               >
-                <Check size={15} /> Sil
+                <Check size={15} /> {t("playlist.deleteList")}
               </button>
             </div>
           </div>
@@ -1001,101 +824,5 @@ export default function PlaylistView({ playlistId }: { playlistId: string | null
         </div>
       )}
     </div>
-  );
-}
-
-// ⭐ ÇALMA ÇEKMECESİ (v1.8.0). Tek "Oynat" düğmesi yerine üç açık seçenek.
-//
-// NEDEN: eskiden tek düğme vardı ve alt bardaki karışık moduna göre farklı
-// davranıyordu — kullanıcı "akıllı karışık açıkken sırayla çaldı" diye
-// bildirdi (playNow modu yok sayıyordu). Modu düğmenin İÇİNE almak, gizli
-// duruma bağlı sürprizi tamamen kaldırır.
-function PlayMenu({
-  disabled,
-  onOrdered,
-  onShuffle,
-  onSmart,
-}: {
-  disabled: boolean;
-  onOrdered: () => void;
-  onShuffle: () => void;
-  onSmart: () => void;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const boxRef = useRef<HTMLDivElement>(null);
-
-  const pick = (fn: () => void) => {
-    setOpen(false);
-    fn();
-  };
-
-  return (
-    <div ref={boxRef} className="relative mr-1">
-      <div className="flex items-stretch overflow-hidden rounded-full bg-accent text-bg">
-        <button
-          onClick={onOrdered}
-          disabled={disabled}
-          title={t("playlist.playOrdered")}
-          className="flex items-center gap-2 py-2 pl-4 pr-3 text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-30"
-        >
-          <Play size={16} fill="currentColor" /> {t("player.play")}
-        </button>
-        <button
-          onClick={() => setOpen((v) => !v)}
-          disabled={disabled}
-          title={t("playlist.playOptions")}
-          className="grid w-8 place-items-center border-l border-bg/20 transition-opacity hover:opacity-90 disabled:opacity-30"
-        >
-          <ChevronDown size={15} />
-        </button>
-      </div>
-
-      <Popover anchor={boxRef} open={open} onClose={() => setOpen(false)} width={240}>
-          <PlayOption
-            icon={<ListOrdered size={15} />}
-            label={t("playlist.playOrdered")}
-            hint={t("playlist.playOrderedHint")}
-            onClick={() => pick(onOrdered)}
-          />
-          <PlayOption
-            icon={<Shuffle size={15} />}
-            label={t("playlist.playShuffled")}
-            hint={t("playlist.playShuffledHint")}
-            onClick={() => pick(onShuffle)}
-          />
-          <PlayOption
-            icon={<Sparkles size={15} />}
-            label={t("playlist.playSmart")}
-            hint={t("playlist.playSmartHint")}
-            onClick={() => pick(onSmart)}
-          />
-      </Popover>
-    </div>
-  );
-}
-
-function PlayOption({
-  icon,
-  label,
-  hint,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  hint: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-surface-2"
-    >
-      <span className="mt-0.5 text-accent">{icon}</span>
-      <span className="min-w-0">
-        <span className="block text-sm">{label}</span>
-        <span className="block text-xs text-muted">{hint}</span>
-      </span>
-    </button>
   );
 }

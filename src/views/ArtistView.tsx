@@ -19,6 +19,7 @@ import {
 } from "../lib/prefs";
 import { blockArtist } from "../lib/blocked";
 import { acceptanceRate, buildAcceptance } from "../lib/acceptance";
+import { moreFromArtist } from "../lib/artistTracks";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SANATÇI SAYFASI — sanatçı adı bugüne kadar hiçbir yere tıklanmıyordu.
@@ -43,6 +44,8 @@ export default function ArtistView({ artist }: { artist: string }) {
   const [totals, setTotals] = useState({ plays: 0, ms: 0, first: 0, last: 0 });
   const [prefVersion, setPrefVersion] = useState(0);
   const [starting, setStarting] = useState(false);
+  const [more, setMore] = useState<Track[]>([]);
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
     if (!isTauri() || !artist) return;
@@ -106,12 +109,27 @@ export default function ArtistView({ artist }: { artist: string }) {
       if (tot[0]) setTotals(tot[0]);
     } catch (e) {
       console.error("[resonance] sanatçı sayfası yüklenemedi:", e);
+    } finally {
+      setLoaded(true);
     }
   }, [artist]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Sanatçının yerelde olmayan şarkıları. Yerel liste okunduktan SONRA aranır
+  // (tekrarlar elensin); ağ yoksa boş kalır ve bölüm hiç görünmez.
+  useEffect(() => {
+    if (!loaded) return;
+    let alive = true;
+    void moreFromArtist(artist, rows).then((found) => {
+      if (alive) setMore(found);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [artist, loaded, rows]);
 
   const w = prefWeight(artist);
   const rate = acceptanceRate(artist);
@@ -222,6 +240,25 @@ export default function ArtistView({ artist }: { artist: string }) {
             ))
           )}
         </section>
+
+        {more.length > 0 && (
+          <section className="mt-6 animate-fade-in">
+            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-faint">
+              {t("artist.more")}
+            </div>
+            {more.map((tr, i) => (
+              <TrackRow
+                key={tr.id}
+                track={tr}
+                index={i}
+                isCurrent={current?.id === tr.id}
+                isPlaying={status === "playing"}
+                isLoading={status === "loading"}
+                onPlay={() => playNow(tr, more, `artist:${artist}`)}
+              />
+            ))}
+          </section>
+        )}
       </div>
     </div>
   );

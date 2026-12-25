@@ -1,7 +1,7 @@
+import "../styles/ui.css";
 import { useState, useRef, useEffect } from "react";
-import { Search, Youtube, Loader2, AlertCircle, Clock, X, Music2 } from "lucide-react";
+import { Search, Loader2, AlertCircle, Clock, X, Music2, TextQuote } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import ViewHeader from "../components/ViewHeader";
 import TrackRow from "../components/TrackRow";
 import type { Track } from "../types";
 import { usePlayerStore } from "../store/usePlayerStore";
@@ -45,6 +45,12 @@ function cachePut(key: string, res: Track[]) {
   }
 }
 
+// Boş ekrandaki dalga: ortada yüksek, kenarlara doğru sönen çubuklar.
+const WAVE = Array.from({ length: 33 }, (_, i) => {
+  const x = (i - 16) / 16;
+  return Math.max(0.08, Math.exp(-4 * x * x) * (0.72 + 0.28 * Math.cos(i * 1.9)));
+});
+
 function loadHistory(): string[] {
   try {
     return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
@@ -64,7 +70,12 @@ export default function SearchView() {
   const [error, setError] = useState<string | null>(null);
   const [searched, setSearched] = useState(false);
   const [history, setHistory] = useState<string[]>(loadHistory);
-  const [focused, setFocused] = useState(false);
+  // Geçmiş yalnız istenince açılır (kutuya tıklama ya da ↓): sayfaya girince
+  // imleç kutuda olduğu için hep açık geliyordu.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  // Klavyeyle seçili satır; -1 = yok.
+  const [cursor, setCursor] = useState(-1);
+  const listRef = useRef<HTMLDivElement>(null);
   // ⭐ SÖZDEN ARAMA (v1.8.3): "aklımda söz var, ad yok". lrclib'in arama ucu
   // sözü bulur, biz de bulunan şarkıyı YouTube'da arayıp çalarız.
   const [mode, setMode] = useState<"track" | "lyrics">("track");
@@ -163,6 +174,8 @@ export default function SearchView() {
     if (q.length < MIN_CHARS) {
       reqId.current++;
       setResults([]);
+      setLyricHits([]);
+      setError(null);
       setSearched(false);
       setLoading(false);
       return;
@@ -214,83 +227,143 @@ export default function SearchView() {
     }
   }
 
-  // Bir şarkı çalınınca aramayı geçmişe ekle (anlamlı sorgu işareti).
-  const showHistory = focused && query.trim().length === 0 && history.length > 0;
+  const showHistory = historyOpen && query.trim().length === 0 && history.length > 0;
+  const idle =
+    !error && !searched && !loading && results.length === 0 && libHits.length === 0;
+
+  const playLibraryHit = (h: LibraryHit) => {
+    playNow(
+      h.track,
+      libHits.map((x) => x.track)
+    );
+    if (query.trim()) remember(query.trim());
+  };
+  const playResult = (tr: Track) => {
+    playNow(tr, results);
+    if (query.trim()) remember(query.trim());
+  };
+  const openHistory = (h: string) => {
+    setQuery(h);
+    setHistoryOpen(false);
+    void runSearch(h, true);
+  };
+
+  // Ekrandaki sırayla aynı: ok tuşları bu listede gezer, Enter seçileni açar.
+  const actions: (() => void)[] = showHistory
+    ? history.map((h) => () => openHistory(h))
+    : [
+        ...lyricHits.map((h) => () => void playFromLyricHit(h)),
+        ...libHits.map((h) => () => playLibraryHit(h)),
+        ...results.map((tr) => () => playResult(tr)),
+      ];
+  const libStart = lyricHits.length;
+  const resultStart = libStart + libHits.length;
+
+  // Liste değişince eski seçim başka bir şarkıyı göstermesin.
+  useEffect(() => setCursor(-1), [query, mode, showHistory, results, lyricHits, libHits]);
+  useEffect(() => {
+    if (cursor < 0) return;
+    listRef.current
+      ?.querySelector(`[data-row="${cursor}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [cursor]);
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (query.trim() === "" && !historyOpen) setHistoryOpen(true);
+      else setCursor((c) => Math.min(actions.length - 1, c + 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setCursor((c) => Math.max(-1, c - 1));
+    } else if (e.key === "Escape") {
+      if (historyOpen) setHistoryOpen(false);
+      else setQuery("");
+    } else if (e.key === "Enter") {
+      const q = query.trim();
+      if (cursor >= 0 && actions[cursor]) actions[cursor]();
+      else if (q.length >= MIN_CHARS) void runSearch(q, true);
+    }
+  }
+  const mark = (i: number) =>
+    !showHistory && cursor === i ? "bg-surface ring-1 ring-inset ring-accent/60" : "";
 
   return (
     <div className="flex h-full flex-col">
-      <ViewHeader
-        title={t("search.title")}
-        subtitle={t("search.hint")}
-      />
-
-      <div className="px-8">
-        {/* Arama modu: şarkı adı mı, söz mü? */}
-        <div className="mb-3 flex gap-1 rounded-md bg-surface-2 p-1 w-fit">
-          {(["track", "lyrics"] as const).map((m) => (
-            <button
-              key={m}
-              onClick={() => {
-                setMode(m);
-                setLyricHits([]);
-                setResults([]);
-                setSearched(false);
-              }}
-              className={`rounded px-3 py-1 text-xs transition-colors ${
-                mode === m ? "bg-accent font-medium text-bg" : "text-muted"
-              }`}
-            >
-              {t(m === "track" ? "search.modeTrack" : "search.modeLyrics")}
-            </button>
-          ))}
-        </div>
+      <div className="px-8 pt-8">
         <div className="relative">
-          <div className="flex items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 focus-within:border-border-strong">
+          <div className="flex items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3.5 transition-colors focus-within:border-accent/60">
             <Search
               size={18}
-              className={loading ? "text-accent" : "text-faint"}
+              className={`shrink-0 ${loading ? "text-accent" : "text-faint"}`}
             />
             <input
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setTimeout(() => setFocused(false), 150)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && query.trim().length >= MIN_CHARS) {
-                  runSearch(query.trim(), true);
-                  setFocused(false);
-                }
-              }}
-              placeholder={t("search.placeholder")}
-              className="flex-1 bg-transparent text-sm outline-none placeholder:text-faint"
+              onClick={() => setHistoryOpen(true)}
+              onBlur={() => setHistoryOpen(false)}
+              onKeyDown={onKeyDown}
+              placeholder={t(mode === "lyrics" ? "search.lyricsPlaceholder" : "search.placeholder")}
+              aria-label={t("nav.search")}
+              className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-faint"
             />
             {loading && (
-              <Loader2 size={16} className="animate-spin text-accent" />
+              <Loader2 size={16} className="shrink-0 animate-spin text-accent" />
             )}
+            {query && (
+              <button
+                onClick={() => setQuery("")}
+                title={t("common.clear")}
+                aria-label={t("common.clear")}
+                className="shrink-0 text-faint transition-colors hover:text-text"
+              >
+                <X size={16} />
+              </button>
+            )}
+            {/* Sözden bulma: ayrı bir satır yerine kutunun içindeki anahtar. */}
+            <button
+              onClick={() => {
+                setMode((m) => (m === "lyrics" ? "track" : "lyrics"));
+                setLyricHits([]);
+                setResults([]);
+                setSearched(false);
+              }}
+              title={t("search.modeLyrics")}
+              aria-label={t("search.modeLyrics")}
+              aria-pressed={mode === "lyrics"}
+              className={`grid h-7 w-7 shrink-0 place-items-center rounded-md transition-colors ${
+                mode === "lyrics" ? "bg-accent text-bg" : "text-faint hover:text-text"
+              }`}
+            >
+              <TextQuote size={16} />
+            </button>
           </div>
 
           {/* Arama geçmişi */}
           {showHistory && (
-            <div className="absolute left-0 right-0 z-30 mt-1 overflow-hidden rounded-lg border border-border bg-surface-2 py-1 shadow-2xl">
-              <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-faint">
-                {t("search.recent")}
-              </div>
-              {history.map((h) => (
+            <div className="absolute left-0 right-0 z-30 mt-1 animate-pop-in overflow-hidden rounded-xl border border-border bg-surface-2 py-1 shadow-2xl">
+              {history.map((h, i) => (
                 <button
                   key={h}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    setQuery(h);
-                    runSearch(h, true);
+                    openHistory(h);
                   }}
-                  className="group flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-muted hover:bg-surface-3 hover:text-text"
+                  className={`group flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-surface-3 hover:text-text ${
+                    cursor === i ? "bg-surface-3 text-text" : "text-muted"
+                  }`}
                 >
                   <Clock size={14} className="shrink-0 text-faint" />
                   <span className="flex-1 truncate">{h}</span>
                   <span
                     role="button"
-                    onMouseDown={(e) => removeHistory(h, e)}
+                    aria-label={t("common.remove")}
+                    onMouseDown={(e) => {
+                      e.preventDefault(); // odak kutuda kalsın, liste kapanmasın
+                      removeHistory(h, e);
+                    }}
                     className="text-faint opacity-0 hover:text-text group-hover:opacity-100"
                   >
                     <X size={14} />
@@ -303,6 +376,7 @@ export default function SearchView() {
       </div>
 
       <div
+        ref={listRef}
         className={`mt-4 min-h-0 flex-1 overflow-y-auto px-6 pb-6 transition-opacity ${
           loading && results.length > 0 ? "opacity-60" : "opacity-100"
         }`}
@@ -314,13 +388,14 @@ export default function SearchView() {
           </div>
         )}
 
-        {!error && !searched && results.length === 0 && libHits.length === 0 && !loading && (
-          <div className="flex flex-col items-center justify-center gap-3 py-24 text-faint">
-            <Youtube size={40} strokeWidth={1.5} />
-            <p className="max-w-sm text-center text-sm leading-relaxed">
-              Yazmaya başla — sonuçlar YouTube'dan anında gelir. Çalmak için çift
-              tıkla; indirmek istersen indir ikonuna bas.
-            </p>
+        {/* Boşken yazı yok; yalnız sakin bir dalga (styles/ui.css). */}
+        {idle && (
+          <div aria-hidden className="grid h-full place-items-center pb-16">
+            <div className="search-wave">
+              {WAVE.map((h, i) => (
+                <i key={i} style={{ "--h": h, "--i": i } as React.CSSProperties} />
+              ))}
+            </div>
           </div>
         )}
 
@@ -357,8 +432,9 @@ export default function SearchView() {
         {lyricHits.map((h, i) => (
           <button
             key={`${h.title}-${h.artist}-${i}`}
+            data-row={i}
             onClick={() => void playFromLyricHit(h)}
-            className="flex w-full items-start gap-3 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-surface"
+            className={`flex w-full items-start gap-3 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-surface ${mark(i)}`}
           >
             <span className="mt-0.5 w-6 shrink-0 text-center text-xs tabular-nums text-faint">
               {i + 1}
@@ -381,19 +457,14 @@ export default function SearchView() {
             <div className="px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-faint">
               {t("search.inLibrary")} · {libHits.length}
             </div>
-            {libHits.map((h) => (
+            {libHits.map((h, i) => (
               <button
                 key={h.track.id}
-                onClick={() => {
-                  playNow(
-                    h.track,
-                    libHits.map((x) => x.track)
-                  );
-                  if (query.trim()) remember(query.trim());
-                }}
+                data-row={libStart + i}
+                onClick={() => playLibraryHit(h)}
                 className={`flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-surface ${
                   current?.id === h.track.id ? "text-accent" : ""
-                }`}
+                } ${mark(libStart + i)}`}
               >
                 <span className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded bg-surface-3 text-faint">
                   {h.track.thumbnail ? (
@@ -414,19 +485,21 @@ export default function SearchView() {
           </div>
         )}
 
-        {results.map((t, i) => (
-          <TrackRow
-            key={t.id}
-            track={t}
-            index={i}
-            isCurrent={current?.id === t.id}
-            isPlaying={status === "playing"}
-            isLoading={status === "loading"}
-            onPlay={() => {
-              playNow(t, results);
-              if (query.trim()) remember(query.trim());
-            }}
-          />
+        {results.map((tr, i) => (
+          <div
+            key={tr.id}
+            data-row={resultStart + i}
+            className={`rounded-md ${mark(resultStart + i)}`}
+          >
+            <TrackRow
+              track={tr}
+              index={i}
+              isCurrent={current?.id === tr.id}
+              isPlaying={status === "playing"}
+              isLoading={status === "loading"}
+              onPlay={() => playResult(tr)}
+            />
+          </div>
         ))}
       </div>
     </div>

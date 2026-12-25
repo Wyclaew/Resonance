@@ -55,6 +55,7 @@ import { useLibraryStore } from "./store/useLibraryStore";
 import { usePlaylistStore } from "./store/usePlaylistStore";
 import { useSettingsStore } from "./store/useSettingsStore";
 import { parseEq, pushEq } from "./lib/eq";
+import { useDocumentLang } from "./lib/useDocumentLang";
 import {
   saveMiniGeometry,
   toggleMiniPlayer,
@@ -275,6 +276,7 @@ export default function App() {
 }
 
 function MainApp() {
+  useDocumentLang();
   const accentColor = useSettingsStore((s) => s.accentColor);
   // Ekolayzer: ayarlar yüklenince / değişince ses motoruna it (bayat değer
   // ya da erken çağrı olmasın diye `ready` beklenir; bypass'ta Rust'ta maliyet yok).
