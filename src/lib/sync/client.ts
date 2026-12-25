@@ -36,8 +36,22 @@ export function getSupabase(): SupabaseClient | null {
       // Webview ağı düşerse uygulamanın kendi HTTP yolu (bkz. resilientFetch.ts).
       global: { fetch: resilientFetch },
     });
+    client.auth.onAuthStateChange((event) => {
+      for (const fn of authListeners) fn(event);
+    });
   }
   return client;
+}
+
+type AuthListener = (event: string) => void;
+const authListeners = new Set<AuthListener>();
+/**
+ * Oturum olayları. İstemciye doğrudan abone olmak yerine buradan dinle: proje
+ * değişince istemci yeniden kuruluyor ve eski abonelik ölü istemcide kalıyordu.
+ */
+export function onAuthEvent(fn: AuthListener): () => void {
+  authListeners.add(fn);
+  return () => authListeners.delete(fn);
 }
 
 /** Giriş yapılmış kullanıcının id'si (yoksa null). */

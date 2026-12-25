@@ -1,7 +1,7 @@
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { getDb, isTauri } from "../db";
 import { getSupabase, getUserId } from "./client";
-import { isSyncConfigured } from "./config";
+import { isSyncConfigured, syncUrl } from "./config";
 import { loadSettings, setSetting } from "../settings";
 import { bumpTasteEpoch } from "../tasteParams";
 
@@ -46,6 +46,14 @@ type TableSpec = {
    */
   pushWhere?: string;
   pullKeep?: (row: Record<string, unknown>) => boolean;
+  /**
+   * Sonradan eklenen sütunlar. Bu sürüme geçen cihazda satır zaten var ama
+   * sütun boştur; bulutta dolu olabilir. LWW böyle bir satırı güncellemez
+   * (damga aynı) ve cihaz satırı ilk değiştirdiğinde BOŞ değeri buluta yazıp
+   * dolu olanı silerdi (ör. telefonda ad değiştirmek liste tarzını silerdi).
+   * Bu yüzden tablonun ilk push'undan ÖNCE bir kez buluttan doldurulur.
+   */
+  fillOnce?: string[];
 };
 
 // ⭐ SENKRONLANAN AYARLAR (v1.8.0) — beyaz liste, kara liste DEĞİL.
@@ -84,9 +92,14 @@ export const SYNCED_SETTING_KEYS = new Set([
 // spotify.clientId/Secret (gizli anahtar buluta düz metin gitmesin),
 // app.onboardingDone (yeni cihazda rehber görünsün), mini.geometry (mini
 // oynatıcının konumu — ekran düzeni cihaza göre değişir).
-const SETTINGS_WHERE = `key IN (${[...SYNCED_SETTING_KEYS]
+/** Liste başına ayarlar: anahtarın sonunda liste kimliği durur. */
+export const PLAY_MODE_PREFIX = "playlist.playMode.";
+export function isSyncedSetting(key: string): boolean {
+  return SYNCED_SETTING_KEYS.has(key) || key.startsWith(PLAY_MODE_PREFIX);
+}
+const SETTINGS_WHERE = `(key IN (${[...SYNCED_SETTING_KEYS]
   .map((k) => `'${k}'`)
-  .join(", ")})`;
+  .join(", ")}) OR key LIKE '${PLAY_MODE_PREFIX}%')`;
 
 // ⚠️ SIRA ÖNEMLİ — yabancı anahtar bağımlılığı:
 // playlist_tracks → playlists(id) ve tracks(id). Ebeveynler önce gelmeli,
@@ -109,6 +122,7 @@ const TABLES: TableSpec[] = [
       "id", "name", "description", "source", "source_url",
       "created_at", "folder", "style_json", "updated_at", "deleted",
     ],
+    fillOnce: ["folder", "style_json"],
   },
   {
     name: "playlist_tracks",
@@ -136,6 +150,7 @@ const TABLES: TableSpec[] = [
       "uid", "track_id", "played_at", "ms_played", "hour", "dow",
       "device_id", "context", "playlist_id", "updated_at",
     ],
+    fillOnce: ["context", "playlist_id"],
   },
   {
     // Cihazlar arası "kaldığın yerden devam": her cihaz KENDİ satırını yazar
@@ -172,7 +187,7 @@ const TABLES: TableSpec[] = [
     cloudConflict: "user_id,key",
     cols: ["key", "value", "updated_at", "deleted", "device_id"],
     pushWhere: SETTINGS_WHERE,
-    pullKeep: (r) => SYNCED_SETTING_KEYS.has(String(r.key ?? "")),
+    pullKeep: (r) => isSyncedSetting(String(r.key ?? "")),
   },
   {
     // Cihazlar arası KUYRUK (Keşfet partisi dahil). Cihaz başına satır.
@@ -312,9 +327,37 @@ export async function lastSyncAt(): Promise<number> {
   }
 }
 
-/** Bu cihaz daha önce hiç senkron oldu mu? (ilk-senkron sihirbazı için) */
+// ⭐ SU TERAZİSİNİN SAHİBİ. Teraziler "bu buluttan şuraya kadar aldım" der;
+// başka hesaba ya da başka Supabase projesine geçince ANLAMSIZDIR: eski
+// teraziyle devam edilirse yeni buluttaki eski satırlar hiç gelmez, yereldekiler
+// hiç gitmez. Sahip değişince ilk senkron yönü yeniden sorulur.
+const OWNER_KEY = "sync.owner";
+const ownerId = (userId: string): string => `${syncUrl()}|${userId}`;
+
+/** Bu cihaz BU hesapla daha önce senkron oldu mu? (ilk-senkron sihirbazı için) */
 export async function hasSyncedBefore(): Promise<boolean> {
   if (!isTauri()) return false;
+  const userId = await getUserId();
+  if (!userId) return hasWatermarks();
+  const owner = (await loadSettings())[OWNER_KEY];
+  if (owner) return owner === ownerId(userId);
+  if (!(await hasWatermarks())) return false;
+  // Sahip kaydı olmayan eski kurulum: teraziler şu anki hesaba aittir.
+  await setSetting(OWNER_KEY, ownerId(userId));
+  return true;
+}
+
+/** İlk senkron başlarken: terazileri sıfırla ve bu hesaba bağla. */
+async function claimWatermarks(): Promise<void> {
+  const userId = await getUserId();
+  if (!userId) throw new Error("oturum yok");
+  for (const spec of TABLES) {
+    await writeWatermark(spec.name, { lastPulled: "", lastPushed: 0 });
+  }
+  await setSetting(OWNER_KEY, ownerId(userId));
+}
+
+async function hasWatermarks(): Promise<boolean> {
   const db = await getDb();
   const rows = await db.select<{ c: number }[]>(
     `SELECT COUNT(*) AS c FROM sync_state
@@ -327,11 +370,14 @@ export async function hasSyncedBefore(): Promise<boolean> {
 
 // `WHERE excluded.updated_at > tablo.updated_at` → LAST-WRITE-WINS.
 // Eski bir satır geç ulaşsa bile yeniyi EZEMEZ.
-function upsertSql(spec: TableSpec): string {
+//
+// Bulut satırında HİÇ OLMAYAN sütun (sunucu şeması eski) yereldekini
+// silmesin: yalnız gelen sütunlar güncellenir.
+function upsertSql(spec: TableSpec, row: Record<string, unknown>): string {
   const ph = spec.cols.map((_, i) => `$${i + 1}`).join(", ");
   const conflictCols = spec.conflict.split(",").map((s) => s.trim());
   const sets = spec.cols
-    .filter((c) => !conflictCols.includes(c))
+    .filter((c) => !conflictCols.includes(c) && row[c] !== undefined)
     .map((c) => `${c} = excluded.${c}`)
     .join(", ");
   return `INSERT INTO ${spec.name} (${spec.cols.join(", ")}) VALUES (${ph})
@@ -342,6 +388,13 @@ function upsertSql(spec: TableSpec): string {
 // Bulutta NULL gelirse boş metne çekilecek NOT NULL metin sütunları. NULL
 // yazılsaydı satır uygulanamaz ve (v1.9.3 öncesi) pull o sayfada takılırdı.
 const STR_DEFAULT_EMPTY = new Set(["title", "artist", "queue_json", "file_path"]);
+
+/** Bulut satırını yerele uygular; gerçekten bir şey değiştiyse true. */
+async function applyRow(spec: TableSpec, row: Record<string, unknown>): Promise<boolean> {
+  const db = await getDb();
+  const res = await db.execute(upsertSql(spec, row), valuesFor(spec, row));
+  return (res?.rowsAffected ?? 1) > 0;
+}
 
 function valuesFor(spec: TableSpec, row: Record<string, unknown>): unknown[] {
   return spec.cols.map((c) => {
@@ -391,7 +444,6 @@ async function ensureParentTracks(rows: Record<string, unknown>[], userId: strin
   if (missing.length === 0) return;
 
   const spec = TABLES.find((t) => t.name === "tracks")!;
-  const sql = upsertSql(spec);
   const found = new Set<string>();
   for (let i = 0; i < missing.length; i += 100) {
     const { data, error } = await sb
@@ -402,7 +454,7 @@ async function ensureParentTracks(rows: Record<string, unknown>[], userId: strin
     if (error) break;
     for (const row of (data ?? []) as Record<string, unknown>[]) {
       try {
-        await db.execute(sql, valuesFor(spec, row));
+        await applyRow(spec, row);
         found.add(String(row.id));
       } catch (e) {
         console.error(`[sync] eksik parça uygulanamadı (${String(row.id)}):`, e);
@@ -441,8 +493,6 @@ export function onPlaceholders(fn: () => void): () => void {
 async function pullTable(spec: TableSpec, userId: string): Promise<number> {
   const sb = getSupabase();
   if (!sb) return 0;
-  const db = await getDb();
-  const sql = upsertSql(spec);
 
   const { lastPulled } = await readWatermarks(spec.name);
   // ⭐⭐ SU TERAZİSİNE GERİYE PAY (v1.9.2) — CİHAZLAR ARASI SATIR KAYBININ KÖKÜ.
@@ -511,8 +561,7 @@ async function pullTable(spec: TableSpec, userId: string): Promise<number> {
         // Beyaz liste dışı satırı yerele YAZMA (bulutta eski bir sürümden
         // kalmış olabilir); damga yine ilerlesin, yoksa takılırdı.
         if (!(spec.pullKeep && !spec.pullKeep(row))) {
-          await db.execute(sql, valuesFor(spec, row));
-          applied++;
+          if (await applyRow(spec, row)) applied++;
         }
       } catch (e) {
         // Satırın KİMLİĞİNİ de yaz: kimliksiz hata ayıklanamıyor (mobilde
@@ -551,8 +600,7 @@ async function pullTable(spec: TableSpec, userId: string): Promise<number> {
     let still = 0;
     for (const row of failed) {
       try {
-        await db.execute(sql, valuesFor(spec, row));
-        applied++;
+        if (await applyRow(spec, row)) applied++;
       } catch {
         still++;
       }
@@ -568,11 +616,91 @@ async function pullTable(spec: TableSpec, userId: string): Promise<number> {
   return applied;
 }
 
+// ── Yeni sütunların bir kerelik doldurulması ───────────────────────────────
+
+/** Yalnız yerelde BOŞ olan hücreleri doldurur; satır damgasına dokunmaz. */
+async function fillNewColumns(spec: TableSpec, userId: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb || !spec.fillOnce) return;
+  const doneKey = (c: string) => `sync.filled.${spec.name}.${c}`;
+  const settings = await loadSettings();
+  const pending = spec.fillOnce.filter((c) => settings[doneKey(c)] !== "1");
+  if (pending.length === 0) return;
+  const db = await getDb();
+  const keys = spec.conflict.split(",").map((c) => c.trim());
+  const where = keys.map((k, i) => `${k} = $${i + 2}`).join(" AND ");
+  for (const col of pending) {
+    let filled = 0;
+    let missing = false;
+    for (let from = 0; ; from += PAGE) {
+      let q = sb
+        .from(spec.name)
+        .select([...keys, col].join(", "))
+        .eq("user_id", userId)
+        .not(col, "is", null);
+      for (const k of keys) q = q.order(k, { ascending: true });
+      const { data, error } = await q.range(from, from + PAGE - 1);
+      if (error) {
+        // Sunucu şeması henüz eski: doldurulacak bir şey de yok, sonra bakılır.
+        if (isMissingColumn(error)) {
+          missing = true;
+          break;
+        }
+        throw new Error(`${spec.name} ${col}: ${error.message}`);
+      }
+      const rows = (data ?? []) as unknown as Record<string, unknown>[];
+      for (const r of rows) {
+        const res = await db.execute(
+          `UPDATE ${spec.name} SET ${col} = $1 WHERE ${where} AND ${col} IS NULL`,
+          [r[col], ...keys.map((k) => r[k])]
+        );
+        filled += res?.rowsAffected ?? 0;
+      }
+      if (rows.length < PAGE) break;
+    }
+    if (missing) continue;
+    await setSetting(doneKey(col), "1");
+    if (filled > 0) console.info(`[sync] ${spec.name}.${col}: ${filled} satır buluttan dolduruldu`);
+  }
+}
+
+function isMissingTable(message: string): boolean {
+  return /could not find the table/i.test(message) || /PGRST205/.test(message);
+}
+
+function isMissingColumn(error: { code?: string; message?: string }): boolean {
+  return (
+    error.code === "PGRST204" ||
+    error.code === "42703" ||
+    /could not find the '.*' column|column .* does not exist/i.test(error.message ?? "")
+  );
+}
+
+// ── Kendi yazdığımız satırların yankısı ────────────────────────────────────
+
+// Buluta yazılan her satır Realtime'dan BİZE de döner. Eskiden bu yankı 11
+// tablonun tümünü çektiriyordu: çalarken yaklaşık 15 saniyede bir tam pull.
+const ECHO_TTL_MS = 2 * 60 * 1000;
+const sentRows = new Map<string, number>();
+const echoKey = (spec: TableSpec, row: Record<string, unknown>): string =>
+  [
+    spec.name,
+    ...spec.conflict.split(",").map((c) => String(row[c.trim()])),
+    String(Number(row.updated_at ?? 0)),
+  ].join("\u0001");
+
+function rememberSent(spec: TableSpec, rows: Record<string, unknown>[]): void {
+  const now = Date.now();
+  for (const [k, at] of sentRows) if (now - at > ECHO_TTL_MS) sentRows.delete(k);
+  for (const r of rows) sentRows.set(echoKey(spec, r), now);
+}
+
 // ── Push ───────────────────────────────────────────────────────────────────
 
 async function pushTable(spec: TableSpec, userId: string): Promise<number> {
   const sb = getSupabase();
   if (!sb) return 0;
+  await fillNewColumns(spec, userId); // push'tan ÖNCE (bkz. TableSpec.fillOnce)
   const db = await getDb();
   const { lastPushed } = await readWatermarks(spec.name);
   // v1.9.3 öncesi oy yazımı `updated_at` vermiyordu (0) → hiç gönderilmemiş
@@ -594,7 +722,9 @@ async function pushTable(spec: TableSpec, userId: string): Promise<number> {
   // Çözüm: pencereyi 60 sn geriden başlat (upsert idempotent, LWW zaten
   // eskiyi ezmiyor) + derin turda HER ŞEYİ yeniden gönder.
   const PUSH_OVERLAP_MS = 60 * 1000;
-  const from = deepSyncPending ? 0 : Math.max(0, lastPushed - PUSH_OVERLAP_MS);
+  const from = deepSyncPending
+    ? 0
+    : Math.max(0, Math.min(lastPushed, Date.now()) - PUSH_OVERLAP_MS);
 
   const rows = await db.select<Record<string, unknown>[]>(
     `SELECT ${spec.cols.join(", ")} FROM ${spec.name}
@@ -604,17 +734,23 @@ async function pushTable(spec: TableSpec, userId: string): Promise<number> {
   );
   if (rows.length === 0) return 0;
 
-  let maxUpdated = lastPushed;
+  // Eski sürümün geleceğe taşıdığı damga da burada düzelir.
+  let maxUpdated = Math.min(lastPushed, Date.now());
   for (let i = 0; i < rows.length; i += CHUNK) {
     const chunk: Record<string, unknown>[] = rows
       .slice(i, i + CHUNK)
       .map((r) => ({ ...r, user_id: userId }));
+    // Yankı cevaptan önce de gelebilir → göndermeden önce not edilir.
+    rememberSent(spec, chunk);
     const { error } = await sb
       .from(spec.name)
       .upsert(chunk, { onConflict: spec.cloudConflict });
     if (error) throw new Error(`${spec.name} push: ${error.message}`);
+    // ⛔ Damga ŞİMDİ'yi aşamaz: saati ileri bir cihazdan gelen satır damgayı
+    // geleceğe taşırsa bu cihazın yeni yazımları o ana kadar hiç gönderilmezdi.
+    const now = Date.now();
     for (const r of chunk) {
-      const u = Number(r.updated_at ?? 0);
+      const u = Math.min(now, Number(r.updated_at ?? 0));
       if (u > maxUpdated) maxUpdated = u;
     }
     // Yığın başına yaz: yarıda kesilirse baştan başlamayalım.
@@ -625,8 +761,21 @@ async function pushTable(spec: TableSpec, userId: string): Promise<number> {
 
 // ── Tam bir senkron turu ───────────────────────────────────────────────────
 
+export type SyncMode = "full" | "push" | "pull";
+type SyncRequest = { mode: SyncMode; tables: Set<string> | null };
+
 let running = false;
-let rerunRequested = false;
+/** Tur sürerken gelen istekler: TEK bir ek turda birleşir. */
+let queued: SyncRequest | null = null;
+
+function mergeRequests(a: SyncRequest | null, b: SyncRequest): SyncRequest {
+  if (!a) return b;
+  return {
+    mode: a.mode === b.mode ? a.mode : "full",
+    // Birinin kapsamı "hepsi" ise birleşim de hepsidir.
+    tables: a.tables && b.tables ? new Set([...a.tables, ...b.tables]) : null,
+  };
+}
 
 /**
  * @param mode "full" (varsayılan) | "push" | "pull"
@@ -638,19 +787,34 @@ let rerunRequested = false;
  * duruyor" diye bildirdi. Artık yerel değişiklik yalnız PUSH eder; pull
  * realtime bildirimi, periyodik tur ve pencere odağıyla gelir.
  */
-export async function syncNow(mode: "full" | "push" | "pull" = "full"): Promise<void> {
+export function syncNow(mode: SyncMode = "full"): Promise<void> {
+  return runSync({ mode, tables: null });
+}
+
+async function runSync(req: SyncRequest): Promise<void> {
   if (!isTauri() || !isSyncConfigured()) return;
-  const userId = await getUserId();
+  if (running) {
+    queued = mergeRequests(queued, req);
+    return;
+  }
+  running = true; // await'ten ÖNCE: iki tur aynı anda başlamasın
+  const { mode, tables } = req;
+  let userId: string | null = null;
+  try {
+    userId = await getUserId();
+    // ⛔ İlk senkronun YÖNÜ seçilmeden hiçbir şey gönderilmez/çekilmez: yerel
+    // bir değişiklik kullanıcı "buluttan al" diyecekken yereli buluta yazardı.
+    if (userId && !(await hasSyncedBefore())) userId = null;
+  } catch (e) {
+    console.error("[sync] oturum okunamadı:", e);
+  }
   if (!userId) {
+    running = false;
+    queued = null;
     setState({ status: "off" });
     return;
   }
-  if (running) {
-    // Tur sürerken gelen istekler tek bir ek tura toplanır.
-    rerunRequested = true;
-    return;
-  }
-  running = true;
+  const uid = userId;
   setState({ status: "syncing", lastError: null });
 
   try {
@@ -698,12 +862,13 @@ export async function syncNow(mode: "full" | "push" | "pull" = "full"): Promise<
 
     const doPush = async () => {
       for (const spec of TABLES) {
-        pushed += await guard(`${spec.name} push`, () => pushTable(spec, userId));
+        pushed += await guard(`${spec.name} push`, () => pushTable(spec, uid));
       }
     };
     const doPull = async () => {
       for (const spec of TABLES) {
-        pulled += await guard(`${spec.name} pull`, () => pullTable(spec, userId));
+        if (tables && !tables.has(spec.name)) continue;
+        pulled += await guard(`${spec.name} pull`, () => pullTable(spec, uid));
       }
     };
 
@@ -750,9 +915,10 @@ export async function syncNow(mode: "full" | "push" | "pull" = "full"): Promise<
     scheduleRetry([msg]);
   } finally {
     running = false;
-    if (rerunRequested) {
-      rerunRequested = false;
-      void syncNow();
+    if (queued) {
+      const next = queued;
+      queued = null;
+      void runSync(next);
     }
   }
 }
@@ -765,7 +931,7 @@ let retryAttempt = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleRetry(errors: string[]): void {
   if (!started) return;
-  if (errors.some((e) => /could not find the table/i.test(e) || /PGRST205/.test(e))) return;
+  if (errors.some(isMissingTable)) return;
   if (retryTimer) return;
   const delay = Math.min(5 * 60_000, 30_000 * 2 ** retryAttempt);
   retryAttempt++;
@@ -784,9 +950,7 @@ function scheduleRetry(errors: string[]): void {
  * `docs/supabase-schema.sql`'i yeniden çalıştırmak; dosya idempotent.
  */
 function describeSyncError(errors: string[]): string {
-  const missing = errors.find(
-    (e) => /could not find the table/i.test(e) || /PGRST205/.test(e)
-  );
+  const missing = errors.find(isMissingTable);
   if (missing) {
     const m = /public\.([a-z_]+)/i.exec(missing);
     return `${SCHEMA_OUTDATED}${m ? ` (${m[1]})` : ""}`;
@@ -841,11 +1005,21 @@ function notifyRemoteApplied() {
 // Uzaktan değişiklik bildirimi geldi → yalnız PULL (bizim push'umuz zaten
 // olan biteni buluta yazdı; tam tur atmak gereksiz ikinci tur demek).
 let remotePullTimer: ReturnType<typeof setTimeout> | null = null;
-function scheduleRemotePull(): void {
+let remoteTables: Set<string> | null = new Set();
+/** @param table yalnız bu tablo değişti; verilmezse hepsi çekilir. */
+function scheduleRemotePull(table?: string): void {
+  if (!table) remoteTables = null;
+  else if (remoteTables) {
+    remoteTables.add(table);
+    // Üyelik satırının ebeveynleri de gelsin (yabancı anahtar).
+    if (table === "playlist_tracks") remoteTables.add("playlists").add("tracks");
+  }
   if (remotePullTimer) clearTimeout(remotePullTimer);
   remotePullTimer = setTimeout(() => {
     remotePullTimer = null;
-    void syncNow("pull");
+    const tables = remoteTables;
+    remoteTables = new Set();
+    void runSync({ mode: "pull", tables });
   }, 4000);
 }
 
@@ -856,9 +1030,18 @@ let started = false;
 /** Oturum açıkken canlı senkronu başlatır (realtime + periyodik + odak). */
 export async function startSync(): Promise<void> {
   if (!isTauri() || !isSyncConfigured() || started) return;
-  const userId = await getUserId();
-  if (!userId) return;
-  started = true;
+  started = true; // await'ten ÖNCE: oturum olayları art arda gelebiliyor
+  let userId: string | null = null;
+  try {
+    userId = await getUserId();
+    if (userId && !(await hasSyncedBefore())) userId = null; // önce yön seçilsin
+  } catch (e) {
+    console.error("[sync] başlatılamadı:", e);
+  }
+  if (!userId || !started) {
+    started = false;
+    return;
+  }
 
   const sb = getSupabase();
   if (sb) {
@@ -874,7 +1057,11 @@ export async function startSync(): Promise<void> {
           table: spec.name,
           filter: `user_id=eq.${userId}`,
         },
-        () => scheduleRemotePull()
+        (payload) => {
+          const row = payload.new as Record<string, unknown> | undefined;
+          if (row && sentRows.has(echoKey(spec, row))) return; // kendi yazımız
+          scheduleRemotePull(spec.name);
+        }
       );
     }
     // ⭐ KOPUP YENİDEN BAĞLANINCA ÇEK (v1.9.3): kanal koptuğu sürede gelen
@@ -946,6 +1133,12 @@ export function stopSync(): void {
     clearTimeout(retryTimer);
     retryTimer = null;
   }
+  if (remotePullTimer) {
+    clearTimeout(remotePullTimer);
+    remotePullTimer = null;
+  }
+  remoteTables = new Set();
+  sentRows.clear();
   retryAttempt = 0;
   if (heartbeat) {
     clearInterval(heartbeat);
@@ -1031,9 +1224,7 @@ export async function repairSync(): Promise<void> {
  * Su terazilerini sıfırlar → her satır yeniden push edilir.
  */
 export async function firstSyncPushAll(): Promise<void> {
-  const db = await getDb();
-  await db.execute(`UPDATE sync_state SET last_pushed = 0`);
-  for (const spec of TABLES) await writeWatermark(spec.name, { lastPushed: 0 });
+  await claimWatermarks();
   await syncNow();
 }
 
@@ -1048,18 +1239,61 @@ export async function firstSyncPushAll(): Promise<void> {
  * ve anahtarı YouTube id'si olduğu için birleşmesi zararsız (kopya oluşmaz).
  */
 export async function firstSyncPullReplace(): Promise<void> {
-  const db = await getDb();
-  await db.execute(`DELETE FROM playlist_tracks`);
-  await db.execute(`DELETE FROM playlists`);
-  await db.execute(`DELETE FROM votes`);
-  await db.execute(`DELETE FROM play_history`);
-  await db.execute(`DELETE FROM recommendation_history`);
-  await db.execute(`DELETE FROM now_playing`);
-  await db.execute(`DELETE FROM blocked_artists`);
-  // Her şeyi baştan çek; push terazisini de sıfırla ki yerelde KALAN
-  // (silinmemiş) tracks satırları da buluta gitsin.
+  const sb = getSupabase();
+  const userId = await getUserId();
+  if (!sb || !userId) throw new Error("oturum yok");
+  // ⭐ ÖNCE İNDİR, SONRA SİL. Eskiden yerel tablolar silinip sonra çekiliyordu:
+  // ağ tam o anda koparsa cihaz BOŞ kalıyordu. Artık bulutun kopyası eksiksiz
+  // elde olmadan hiçbir şey silinmez; hata burada fırlar ve yerel aynen durur.
+  const copies = new Map<string, Record<string, unknown>[]>();
   for (const spec of TABLES) {
-    await writeWatermark(spec.name, { lastPulled: "", lastPushed: 0 });
+    const rows = await downloadAll(spec, userId);
+    if (rows) copies.set(spec.name, rows);
+  }
+
+  // Terazi silmeden ÖNCE sıfırlanır: uygulama yarıda kapanırsa bir sonraki
+  // senkron baştan çeker ve işi tamamlar.
+  await claimWatermarks();
+  const db = await getDb();
+  for (const table of REPLACED_TABLES) {
+    if (copies.has(table)) await db.execute(`DELETE FROM ${table}`);
+  }
+  for (const spec of TABLES) {
+    for (const row of copies.get(spec.name) ?? []) {
+      if (spec.pullKeep && !spec.pullKeep(row)) continue;
+      try {
+        await applyRow(spec, row);
+      } catch {
+        // Ebeveyni eksik satır: aşağıdaki tam tur onu tamamlar (ensureParentTracks).
+      }
+    }
   }
   await syncNow();
+  if (state.status === "error" && state.lastError) throw new Error(state.lastError);
+}
+
+const REPLACED_TABLES = [
+  "playlist_tracks", "playlists", "votes", "play_history",
+  "recommendation_history", "now_playing", "blocked_artists",
+];
+
+/** Tablonun buluttaki tamamı; sunucuda o tablo HİÇ yoksa null (yerele dokunma). */
+async function downloadAll(
+  spec: TableSpec,
+  userId: string
+): Promise<Record<string, unknown>[] | null> {
+  const sb = getSupabase();
+  if (!sb) throw new Error("oturum yok");
+  const keys = spec.conflict.split(",").map((c) => c.trim());
+  const out: Record<string, unknown>[] = [];
+  for (let from = 0; ; from += PAGE) {
+    let q = sb.from(spec.name).select("*").eq("user_id", userId);
+    for (const k of keys) q = q.order(k, { ascending: true });
+    const { data, error } = await q.range(from, from + PAGE - 1);
+    if (error && isMissingTable(`${error.code ?? ""} ${error.message}`)) return null;
+    if (error) throw new Error(`${spec.name}: ${error.message}`);
+    const rows = (data ?? []) as Record<string, unknown>[];
+    out.push(...rows);
+    if (rows.length < PAGE) return out;
+  }
 }

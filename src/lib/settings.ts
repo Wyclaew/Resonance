@@ -1,11 +1,11 @@
 import { getDb } from "./db";
 import { getDeviceId } from "./device";
-import { notifyLocalChange, SYNCED_SETTING_KEYS } from "./sync/engine";
+import { isSyncedSetting, notifyLocalChange } from "./sync/engine";
 
 // settings tablosu üzerinde basit anahtar-değer yardımcıları.
 //
 // ⭐ v1.8.0: tablo artık SEÇMELİ senkronlanıyor (beyaz liste:
-// SYNCED_SETTING_KEYS, bkz. sync/engine.ts). Bu yüzden her yazım `updated_at`
+// isSyncedSetting, bkz. sync/engine.ts). Bu yüzden her yazım `updated_at`
 // ve `device_id` doldurmak ZORUNDA — yoksa satır push penceresine hiç
 // girmez ve ayar sessizce diğer cihaza geçmez.
 
@@ -33,5 +33,5 @@ export async function setSetting(key: string, value: string): Promise<void> {
     [key, value, Date.now(), getDeviceId()]
   );
   // Yalnız senkronlanan bir ayarsa tur tetikle (yereller boşuna uyandırmasın).
-  if (SYNCED_SETTING_KEYS.has(key)) notifyLocalChange();
+  if (isSyncedSetting(key)) notifyLocalChange();
 }

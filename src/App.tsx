@@ -12,7 +12,7 @@ import WindowControls from "./components/WindowControls";
 import Toasts from "./components/Toasts";
 import MiniPlayer from "./components/MiniPlayer";
 import { getDb, isTauri } from "./lib/db";
-import { onPlaceholders, onRemoteApplied, startSync } from "./lib/sync/engine";
+import { onPlaceholders, onRemoteApplied, startSync, stopSync } from "./lib/sync/engine";
 import { loadPlaylistStyles } from "./lib/playlistProfile";
 import { LIBRARY_CHANGED_EVENT, repairPlaceholderTracks } from "./lib/placeholderRepair";
 import { maybeWeeklyCloudBackup } from "./lib/cloudBackup";
@@ -22,7 +22,7 @@ import { ensureDiscoverWeek } from "./lib/discoverWeek";
 import UpdateDialog, { type UpdateInfo } from "./components/UpdateDialog";
 import { loadSettings, setSetting } from "./lib/settings";
 import { auditRelinks } from "./lib/relinkAudit";
-import { getSupabase, wasSignOutIntentional } from "./lib/sync/client";
+import { onAuthEvent, wasSignOutIntentional } from "./lib/sync/client";
 import { latestRemoteQueue, localQueueUpdatedAt } from "./lib/deviceQueue";
 import { t } from "./lib/i18n";
 import { useToastStore } from "./store/useToastStore";
@@ -412,10 +412,21 @@ function MainApp() {
         // uygulama çevrimdışı açılır). Eskiden hiçbir şey söylenmiyordu:
         // kullanıcı senkronun çalıştığını sanıp diğer cihazdaki değişikliklerin
         // neden gelmediğini anlayamıyordu. Artık haber veriyoruz.
-        const sb = getSupabase();
-        sb?.auth.onAuthStateChange((event) => {
-          if (event === "SIGNED_OUT" && !wasSignOutIntentional()) {
-            useToastStore.getState().show(t("sync.sessionLost"), "error");
+        onAuthEvent((event) => {
+          if (event === "SIGNED_OUT") {
+            stopSync();
+            if (!wasSignOutIntentional()) {
+              useToastStore.getState().show(t("sync.sessionLost"), "error");
+            }
+          }
+          // ⭐ Çıkış yapıp yeniden girince senkron BAŞLAMIYORDU (yalnız
+          // açılışta başlıyordu). Olayın içinden supabase çağrısı kilitlenir
+          // (kendi belgesi) → bir sonraki döngüye bırakılır.
+          if (event === "SIGNED_IN") {
+            setTimeout(() => {
+              void startSync();
+              void startRemoteControl();
+            }, 0);
           }
         });
       })

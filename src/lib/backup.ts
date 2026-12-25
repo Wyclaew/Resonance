@@ -6,7 +6,8 @@ import { getDeviceId, newUid } from "./device";
 // Dışa aktarma SettingsView.exportData'da üretilir: tüm tabloların ham satırları.
 // İçe aktarma bunları MEVCUT veriyle BİRLEŞTİRİR (silmez):
 //   - tracks / playlists / playlist_tracks → ekle veya güncelle (ON CONFLICT)
-//   - votes → çift kayıt eklemeden ekle (karma günlüğü korunur)
+//   - votes / play_history → çift kayıt eklemeden ekle (olay günlüğü korunur)
+//   - artist_prefs / blocked_artists → ekle; yerelde karar varsa DAHA YENİ olan kalır
 //   - settings → İÇE AKTARILMAZ (gizli anahtarlar -Spotify secret, çerez- sızmasın)
 // Böylece hem kendi yedeğini taşıma hem başkasının listelerini paylaşma çalışır.
 
@@ -18,6 +19,9 @@ interface Backup {
   playlistTracks?: Row[];
   tracks?: Row[];
   votes?: Row[];
+  playHistory?: Row[];
+  artistPrefs?: Row[];
+  blockedArtists?: Row[];
   settings?: Row[];
 }
 
@@ -26,6 +30,7 @@ export interface ImportResult {
   tracks: number;
   links: number;
   votes: number;
+  plays: number;
 }
 
 function asNum(v: unknown, d = 0): number {
@@ -48,7 +53,7 @@ export async function importBackup(json: string): Promise<ImportResult> {
   }
 
   const db = await getDb();
-  const res: ImportResult = { playlists: 0, tracks: 0, links: 0, votes: 0 };
+  const res: ImportResult = { playlists: 0, tracks: 0, links: 0, votes: 0, plays: 0 };
   const now = Date.now();
 
   // 1) tracks (FK hedefi → playlist_tracks/votes'tan önce)
@@ -83,11 +88,14 @@ export async function importBackup(json: string): Promise<ImportResult> {
     if (!p.id) continue;
     await db.execute(
       // deleted=0: yedekten geri yükleme, o listeyi diriltmek demektir.
-      `INSERT INTO playlists (id, name, description, source, source_url, created_at, updated_at, deleted)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,0)
+      // Klasör ve tarz eski yedeklerde yok: o zaman yereldeki korunur.
+      `INSERT INTO playlists (id, name, description, source, source_url, created_at, updated_at, deleted, folder, style_json)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,$9)
        ON CONFLICT(id) DO UPDATE SET
          name=excluded.name, description=excluded.description,
          source=excluded.source, source_url=excluded.source_url,
+         folder=COALESCE(excluded.folder, playlists.folder),
+         style_json=COALESCE(excluded.style_json, playlists.style_json),
          updated_at=excluded.updated_at, deleted=0`,
       [
         asStr(p.id),
@@ -97,6 +105,8 @@ export async function importBackup(json: string): Promise<ImportResult> {
         p.source_url ?? null,
         asNum(p.created_at, now),
         now,
+        p.folder ?? null,
+        p.style_json ?? null,
       ]
     );
     res.playlists++;
@@ -148,6 +158,54 @@ export async function importBackup(json: string): Promise<ImportResult> {
       ]
     );
     res.votes++;
+  }
+
+  // 5) Dinleme geçmişi: kendi `uid`si varsa onunla (yinelenen satır atlanır).
+  for (const h of data.playHistory ?? []) {
+    if (!h.track_id) continue;
+    const r = await db.execute(
+      `INSERT INTO play_history
+         (track_id, played_at, ms_played, hour, dow, uid, device_id, context, playlist_id, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       ON CONFLICT(uid) DO NOTHING`,
+      [
+        asStr(h.track_id),
+        asNum(h.played_at, now),
+        asNum(h.ms_played),
+        asNum(h.hour),
+        asNum(h.dow),
+        h.uid ? asStr(h.uid) : newUid(),
+        h.device_id ?? getDeviceId(),
+        h.context ?? null,
+        h.playlist_id ?? null,
+        now,
+      ]
+    );
+    res.plays += r?.rowsAffected ?? 1;
+  }
+
+  // 6) Sanatçı kararları (anahtar sanatçı adı).
+  for (const a of data.artistPrefs ?? []) {
+    if (!a.artist) continue;
+    await db.execute(
+      `INSERT INTO artist_prefs (artist, weight, created_at, updated_at, deleted, device_id)
+       VALUES ($1,$2,$3,$4,0,$5)
+       ON CONFLICT(artist) DO UPDATE SET
+         weight=excluded.weight, updated_at=excluded.updated_at, deleted=0
+       WHERE excluded.updated_at > artist_prefs.updated_at`,
+      [asStr(a.artist), asNum(a.weight, 1), asNum(a.created_at, now), asNum(a.updated_at, now), getDeviceId()]
+    );
+  }
+  for (const b of data.blockedArtists ?? []) {
+    if (!b.artist) continue;
+    await db.execute(
+      `INSERT INTO blocked_artists (artist, created_at, updated_at, deleted, device_id)
+       VALUES ($1,$2,$3,0,$4)
+       ON CONFLICT(artist) DO UPDATE SET
+         updated_at=excluded.updated_at, deleted=0
+       WHERE excluded.updated_at > blocked_artists.updated_at`,
+      [asStr(b.artist), asNum(b.created_at, now), asNum(b.updated_at, now), getDeviceId()]
+    );
   }
 
   return res;

@@ -116,7 +116,7 @@ interface CommandRow {
   target_device: string;
   action: string;
   value: number | null;
-  /** "handoff" için JSON (bkz. HandoffPayload). */
+  /** "handoff" için JSON (bkz. HandoffPayload); "vote" için parça kimliği. */
   payload?: string | null;
   created_at: number;
 }
@@ -195,6 +195,12 @@ async function apply(row: CommandRow): Promise<void> {
       if (typeof row.value === "number") st.setVolume(Math.min(1, Math.max(0, row.value)));
       break;
     case "vote":
+      // Kumanda hangi parçayı GÖRÜYORDU? Komut yoldayken parça değiştiyse oy
+      // yanlış şarkıya yazılmasın (kimlik göndermeyen eski sürüm: çalana yazılır).
+      if (row.payload && row.payload !== st.current?.id) {
+        console.info("[resonance] uzak oy yok sayıldı: parça değişmiş");
+        break;
+      }
       if (row.value === 1 || row.value === -1) await voteCurrent(row.value);
       break;
     default:

@@ -44,6 +44,7 @@ class Query {
   private conflict: string[] = [];
   private head = false;
   private one = false;
+  private notNull = "";
   constructor(private table: string) {}
   select(_cols = "*", o?: { head?: boolean }) {
     this.head = !!o?.head;
@@ -78,6 +79,11 @@ class Query {
   }
   gte(c: string, v: any) {
     this.filters.push((r) => r[c] >= v);
+    return this;
+  }
+  not(c: string, _op: string, _v: null) {
+    this.notNull = c;
+    this.filters.push((r) => r[c] !== null && r[c] !== undefined);
     return this;
   }
   order(c: string) {
@@ -131,6 +137,12 @@ class Query {
     if (this.op === "delete") {
       cloud.tables.set(this.table, all.filter((r) => !match(r)));
       return { data: null, error: null };
+    }
+    if (this.notNull && cloud.missing[this.table]?.includes(this.notNull)) {
+      return {
+        data: null,
+        error: { code: "42703", message: `column ${this.table}.${this.notNull} does not exist` },
+      };
     }
     let out = all.filter(match);
     for (const c of [...this.orders].reverse()) {

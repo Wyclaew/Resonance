@@ -167,9 +167,21 @@ export async function ensureTrack(track: Track): Promise<void> {
        (id, source, source_id, title, artist, album, duration_ms, thumbnail, added_at, updated_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
      ON CONFLICT(id) DO UPDATE SET
-       title=excluded.title, artist=excluded.artist, album=excluded.album,
-       duration_ms=excluded.duration_ms, thumbnail=excluded.thumbnail,
-       updated_at=excluded.updated_at`,
+       title = COALESCE(NULLIF(excluded.title, ''), tracks.title),
+       artist = COALESCE(NULLIF(excluded.artist, ''), tracks.artist),
+       album = COALESCE(excluded.album, tracks.album),
+       duration_ms = CASE WHEN excluded.duration_ms > 0
+                          THEN excluded.duration_ms ELSE tracks.duration_ms END,
+       thumbnail = COALESCE(excluded.thumbnail, tracks.thumbnail),
+       updated_at = excluded.updated_at
+     -- Yalnız GERÇEKTEN yeni bilgi varsa yaz: her çalışta damga ilerleyince
+     -- parça boşuna senkronlanıyor, eksik bilgiyle gelen çağrı (ör. kuyruk
+     -- öğesi) albümü siliyordu.
+     WHERE (excluded.title <> '' AND excluded.title <> tracks.title)
+        OR (excluded.artist <> '' AND excluded.artist <> tracks.artist)
+        OR (excluded.album IS NOT NULL AND excluded.album IS NOT tracks.album)
+        OR (excluded.duration_ms > 0 AND excluded.duration_ms <> tracks.duration_ms)
+        OR (excluded.thumbnail IS NOT NULL AND excluded.thumbnail IS NOT tracks.thumbnail)`,
     [
       track.id,
       track.source,
@@ -301,7 +313,7 @@ export async function removeTrackFromPlaylist(
   const db = await getDb();
   await db.execute(
     `UPDATE playlist_tracks SET deleted = 1, updated_at = $1
-     WHERE playlist_id = $2 AND track_id = $3`,
+     WHERE playlist_id = $2 AND track_id = $3 AND deleted = 0`,
     [Date.now(), playlistId, trackId]
   );
   notifyLocalChange();
@@ -478,8 +490,10 @@ export async function voteTrack(
   );
   // Son oy yönünü ipucu olarak sakla.
   await db.execute(
+    // deleted = 0 ŞART: silinmiş üyeliğin damgası ilerlerse, silme kaydı başka
+    // cihazdaki yeniden eklemeyi ezer ya da silinen şarkı geri gelir.
     `UPDATE playlist_tracks SET vote = $1, updated_at = $2
-     WHERE playlist_id = $3 AND track_id = $4`,
+     WHERE playlist_id = $3 AND track_id = $4 AND deleted = 0`,
     [direction, now, playlistId, trackId]
   );
   notifyLocalChange();
@@ -518,8 +532,10 @@ export async function undoVote(
   );
   const v = last[0]?.value ?? 0;
   await db.execute(
+    // deleted = 0 ŞART: silinmiş üyeliğin damgası ilerlerse, silme kaydı başka
+    // cihazdaki yeniden eklemeyi ezer ya da silinen şarkı geri gelir.
     `UPDATE playlist_tracks SET vote = $1, updated_at = $2
-     WHERE playlist_id = $3 AND track_id = $4`,
+     WHERE playlist_id = $3 AND track_id = $4 AND deleted = 0`,
     [Math.sign(v), now, playlistId, trackId]
   );
   notifyLocalChange();
@@ -536,7 +552,8 @@ export async function reorderPlaylist(
   for (let i = 0; i < orderedTrackIds.length; i++) {
     await db.execute(
       `UPDATE playlist_tracks SET position = $1, updated_at = $2
-       WHERE playlist_id = $3 AND track_id = $4`,
+       WHERE playlist_id = $3 AND track_id = $4 AND deleted = 0
+         AND position <> $1`,
       [i, now, playlistId, orderedTrackIds[i]]
     );
   }

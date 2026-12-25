@@ -241,8 +241,10 @@ export default function SyncSettings() {
     setBusy(true);
     setErr(null);
     try {
-      // Her iki modda da ÖNCE yedek: pull yıkıcıdır, push'ta da zararı yok.
-      await invoke("backup_db").catch(() => {});
+      // ÖNCE yedek. Pull yıkıcıdır: yedek alınamadıysa hiç başlama.
+      const backup = invoke("backup_db");
+      if (mode === "pull") await backup;
+      else await backup.catch(() => {});
       if (mode === "push") await firstSyncPushAll();
       else await firstSyncPullReplace();
       setNeedsFirstSync(false);
