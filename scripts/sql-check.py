@@ -6,9 +6,15 @@
   2. Silmesi tombstone olan tabloyu okuyan sorgu `deleted` sütununa bakmalı.
   3. `deleted` sütunu olmayan tabloda `deleted` kullanılamaz.
   4. Sabit sorgular gerçek yerel şemada EXPLAIN ile derlenir.
+  5. Senkron tablosuna INSERT `updated_at` (varsa `uid`, `device_id`) vermeli:
+     damgasız satır buluta hiç çıkmaz, uid'siz satır iki cihazda çakışır.
+  6. `playlist_tracks` UPDATE'i `deleted`e bakmalı: silinmiş üyeliğin damgası
+     ilerlerse silme geri alınır.
+  7. Oy ya da dinleme yazan dosya `ensureTrack` çağırmalı: yoksa parça
+     `tracks`'te olmaz ve sinyal sayılmaz.
 
 Sınır: `${...}` içeren ya da `+` ile birleştirilen sorgular derlenmez, onlarda
-yalnız 1-3 metin üzerinden bakılır.
+yalnız metin kurallarına bakılır.
 """
 import re
 import sqlite3
@@ -32,6 +38,9 @@ ALLOW = [
     ("src/lib/acceptance.ts", "SELECT p.style_json FROM playlists p WHERE p.id = r.playlist_id"),
     ("src/lib/tasteCore.ts", "LEFT JOIN playlists p ON p.id = h.playlist_id"),
 ]
+
+# Parçayı zaten kendisi yazan dosyalar: yedek, önce `tracks`'i geri yükler.
+NO_ENSURE = {"src/lib/backup.ts"}
 
 SQL_START = re.compile(
     r"\s*(SELECT\s|WITH\s+\w+.*?\sAS\s*\(|(INSERT|REPLACE)\s+(OR\s+\w+\s+)?INTO\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s)",
@@ -145,6 +154,18 @@ def check_deleted(sql, columns):
                     yield f"`{refs[name]}` okunuyor ama deleted süzülmüyor"
 
 
+def check_writes(sql, columns):
+    m = re.match(r"\s*(?:INSERT|REPLACE)\b.*?\bINTO\s+(\w+)\s*\(([^)]*)\)", sql, re.I | re.S)
+    if m and m[1] in columns and "${" not in m[2]:
+        given = set(re.findall(r"\w+", m[2]))
+        need = {"updated_at"} | ({"uid", "device_id"} if "uid" in columns[m[1]] else set())
+        missing = sorted((need & set(columns[m[1]])) - given)
+        if missing:
+            yield f"`{m[1]}` INSERT'inde eksik: {', '.join(missing)}"
+    if re.match(r"\s*UPDATE\s+playlist_tracks\b", sql, re.I) and not re.search(r"\bdeleted\b", sql):
+        yield "`playlist_tracks` UPDATE'i deleted'e bakmıyor"
+
+
 def compile_error(db, sql):
     try:
         args = {n: None for n in re.findall(r"\$(\d+)", sql)}
@@ -166,6 +187,13 @@ def main():
                 found.append("INSERT OR REPLACE INTO tracks yasak (ensureTrack kullan)")
             allowed = {a for a in ALLOW if a[0] == rel and a[1] in sql}
             used |= allowed
+            found += check_writes(sql, columns)
+            if (
+                re.match(r"\s*INSERT\b.*?\bINTO\s+(votes|play_history)\b", sql, re.I | re.S)
+                and "ensureTrack" not in src
+                and rel not in NO_ENSURE
+            ):
+                found.append("oy/dinleme yazılıyor ama dosyada ensureTrack yok")
             found += [
                 p for p in check_deleted(sql, columns) if not (allowed and "süzülmüyor" in p)
             ]
