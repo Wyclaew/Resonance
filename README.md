@@ -10,7 +10,7 @@ Lightweight, karma-based personal music player. **Mac & Windows** (Android plann
 - **Completely local:** no servers, no accounts, data stays on your device.
 - **Turkish / English** interface, **dark / light** theme.
 
-> For personal use only. Extracting audio from YouTube may violate YouTube's ToS; keep the repository private.
+> Resonance is licensed under the [MIT License](LICENSE). This license covers the project software, not third-party music, media, or dependencies, which remain subject to their own rights and licenses. Use the application only with content you are authorized to access and in accordance with applicable platform terms.
 
 ## Development
 
