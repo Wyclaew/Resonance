@@ -122,7 +122,7 @@ export default function StatsView() {
 
   return (
     <div className="flex h-full flex-col">
-      <ViewHeader title={t("stats.title")} subtitle={t("stats.subtitle")}>
+      <ViewHeader title={t("stats.title")}>
         <button
           onClick={() => navigate("wrapped")}
           className="flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-bg transition-opacity hover:opacity-90"
@@ -153,16 +153,6 @@ export default function StatsView() {
           </div>
         ) : (
           <>
-            {/* Özet cümlesi — sayıların anlamını tek satırda söyler. */}
-            <p className="mb-4 text-sm leading-relaxed text-muted">
-              {t("stats.summary", {
-                hours,
-                plays: totalPlays,
-                artists: newArtists,
-                top: artists[0]?.name ?? "—",
-              })}
-            </p>
-
             <div className="grid grid-cols-4 gap-3">
               <Stat
                 icon={<Clock size={15} />}

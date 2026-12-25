@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { MonitorSmartphone, Laptop, Smartphone, Monitor } from "lucide-react";
+import { Loader2, MonitorSmartphone, Laptop, Smartphone, Monitor } from "lucide-react";
 import Popover from "./Popover";
 import { useT } from "../lib/i18n";
 import { listHandoffTargets, sendHandoff, type HandoffTarget } from "../lib/remote";
@@ -67,10 +67,9 @@ export function HandoffOptions({
   };
   return (
     <>
-        <div className="px-2.5 pb-1 pt-1 text-sm font-medium">{t("remote.handoffTitle")}</div>
-        <p className="px-2.5 pb-2 text-[11px] leading-relaxed text-faint">
-          {t("remote.handoffHint")}
-        </p>
+        {targets === null && (
+          <Loader2 size={15} className="mx-auto my-3 animate-spin text-faint" />
+        )}
         {(targets ?? []).map((d) => (
           <button
             key={d.deviceId}

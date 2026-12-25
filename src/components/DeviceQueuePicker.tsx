@@ -79,9 +79,6 @@ export default function DeviceQueuePicker() {
       </button>
 
       <Popover anchor={boxRef} open={open} onClose={() => setOpen(false)} width={320}>
-          <p className="px-2.5 pb-2 pt-1.5 text-xs text-muted">
-            {t("device.pickHint")}
-          </p>
           {rows.map((r) => {
             const cur = r.queue[r.queueIndex];
             return (

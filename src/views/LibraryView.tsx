@@ -1,16 +1,44 @@
 import { useEffect, useState } from "react";
-import { Library, HardDriveDownload, Plus, Sparkles } from "lucide-react";
+import { Library, HardDriveDownload, Plus } from "lucide-react";
 import ViewHeader from "../components/ViewHeader";
 import { usePlaylistStore } from "../store/usePlaylistStore";
 import { useLibraryStore } from "../store/useLibraryStore";
 import { useAppStore } from "../store/useAppStore";
 import Mosaic from "../components/Mosaic";
+import PlayingBars from "../components/PlayingBars";
+import SmartListIcon from "../components/SmartListIcon";
+import { usePlayingList } from "../lib/usePlayingList";
 import { playlistCovers } from "../lib/playlists";
 import { isTauri } from "../lib/db";
 import { useT } from "../lib/i18n";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useToastStore } from "../store/useToastStore";
 import { SMART_LISTS, runSmartList } from "../lib/smartLists";
+
+/** Kartın adı + alt satırı; liste çalıyorsa adın yanında gösterge. */
+function CardText({
+  name,
+  playing,
+  moving,
+  children,
+}: {
+  name: string;
+  playing: boolean;
+  moving: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center gap-2">
+        <span className={`truncate text-sm font-medium ${playing ? "text-accent" : ""}`}>
+          {name}
+        </span>
+        {playing && <PlayingBars moving={moving} size={12} />}
+      </div>
+      <div className="text-xs text-muted">{children}</div>
+    </div>
+  );
+}
 
 // ⭐ AKILLI LİSTELER (v1.8.3): kalıcı playlist satırı YOK — her açılışta
 // play_history'den yeniden hesaplanır (bkz. lib/smartLists.ts). Böylece hem
@@ -20,6 +48,7 @@ function SmartLists() {
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const playNow = usePlayerStore((s) => s.playNow);
   const toast = useToastStore((s) => s.show);
+  const { playingId, moving } = usePlayingList();
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -58,28 +87,26 @@ function SmartLists() {
 
   return (
     <section className="mb-8">
-      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-faint">
+      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-faint">
         {t("smart.header")}
       </div>
-      <p className="mb-3 text-xs text-muted">{t("smart.headerDesc")}</p>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
         {visible.map((l) => (
           <button
             key={l.id}
             onClick={() => void open(l.id, true)}
             disabled={busy === l.id}
+            title={t(l.descKey)}
             className="group flex flex-col gap-3 rounded-xl border border-border bg-surface/50 p-4 text-left transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:bg-surface hover:shadow-lg hover:shadow-black/20 disabled:opacity-50"
           >
-            <div className="grid h-12 w-12 place-items-center rounded-lg bg-accent/15 text-accent">
-              <Sparkles size={20} />
-            </div>
-            <div className="min-w-0">
-              <div className="truncate text-sm font-medium">{t(l.labelKey)}</div>
-              <div className="truncate text-xs text-muted">{t(l.descKey)}</div>
-              <div className="mt-0.5 text-[11px] text-faint">
-                {t("smart.count", { n: counts[l.id] ?? 0 })}
-              </div>
-            </div>
+            <SmartListIcon id={l.id} />
+            <CardText
+              name={t(l.labelKey)}
+              playing={playingId === `smart:${l.id}`}
+              moving={moving}
+            >
+              {t("smart.count", { n: counts[l.id] ?? 0 })}
+            </CardText>
           </button>
         ))}
       </div>
@@ -95,6 +122,7 @@ export default function LibraryView() {
   const downloads = useLibraryStore((s) => s.downloads);
   const refreshLibrary = useLibraryStore((s) => s.refresh);
   const navigate = useAppStore((s) => s.navigate);
+  const { playingId, moving } = usePlayingList();
   // Liste kartlarındaki kapak mozaiği (tek sorgu; liste değişince tazelenir).
   const [covers, setCovers] = useState<Record<string, string[]>>({});
 
@@ -115,10 +143,7 @@ export default function LibraryView() {
 
   return (
     <div className="flex h-full flex-col">
-      <ViewHeader
-        title={t("library.title")}
-        subtitle={t("library.subtitle")}
-      >
+      <ViewHeader title={t("library.title")}>
         <button
           onClick={handleCreate}
           className="flex items-center gap-2 rounded-full bg-surface-2 px-4 py-2 text-sm font-medium text-text hover:bg-surface-3"
@@ -131,7 +156,7 @@ export default function LibraryView() {
         <SmartLists />
 
         <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-faint">
-          {t("library.title")}
+          {t("nav.playlists")}
         </div>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
           {/* İndirilenler kartı */}
@@ -153,18 +178,17 @@ export default function LibraryView() {
             <button
               key={pl.id}
               onClick={() => navigate("playlist", pl.id)}
-              className="group flex flex-col gap-3 rounded-xl border border-border bg-surface/50 p-4 text-left transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:bg-surface hover:shadow-lg hover:shadow-black/20"
+              className={`group flex flex-col gap-3 rounded-xl border bg-surface/50 p-4 text-left transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:bg-surface hover:shadow-lg hover:shadow-black/20 ${
+                playingId === pl.id ? "border-accent/50" : "border-border"
+              }`}
             >
               <Mosaic covers={covers[pl.id]} size={48} />
-              <div className="min-w-0">
-                <div className="truncate text-sm font-medium">{pl.name}</div>
-                <div className="text-xs text-muted">
-                  {t("playlist.trackCount", { count: pl.trackCount ?? 0 })}
-                  {pl.source && pl.source !== "local"
-                    ? ` · ${pl.source === "spotify" ? "Spotify" : "YT Music"}`
-                    : ""}
-                </div>
-              </div>
+              <CardText name={pl.name} playing={playingId === pl.id} moving={moving}>
+                {t("playlist.trackCount", { count: pl.trackCount ?? 0 })}
+                {pl.source && pl.source !== "local"
+                  ? ` · ${pl.source === "spotify" ? "Spotify" : "YT Music"}`
+                  : ""}
+              </CardText>
             </button>
           ))}
         </div>

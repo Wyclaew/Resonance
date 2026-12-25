@@ -7,7 +7,6 @@ import {
   RotateCcw,
   Target,
   Compass,
-  Network,
 } from "lucide-react";
 import ViewHeader from "../components/ViewHeader";
 import { useT } from "../lib/i18n";
@@ -149,7 +148,7 @@ export default function TasteView() {
 
   return (
     <div className="flex h-full flex-col">
-      <ViewHeader title={t("taste.title")} subtitle={t("taste.subtitle")}>
+      <ViewHeader title={t("taste.title")}>
         <button
           onClick={() => void reload()}
           className="flex items-center gap-1.5 rounded-md bg-surface-2 px-3 py-1.5 text-xs text-muted transition-colors hover:text-text"
@@ -179,11 +178,12 @@ export default function TasteView() {
                   {t("taste.nowContext")}
                 </h2>
               </div>
-              <p className="mt-2 text-sm leading-relaxed">
-                {t("taste.nowSummary", {
-                  context: partLabel(cur.part, cur.weekend),
-                  plays: bucketPlays,
-                })}
+              <p className="mt-2 text-sm">
+                {partLabel(cur.part, cur.weekend)}
+                <span className="text-muted">
+                  {" · "}
+                  {bucketPlays} {t("stats.plays")}
+                </span>
               </p>
               <div className="mt-3 flex items-center gap-3">
                 <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">
@@ -196,9 +196,6 @@ export default function TasteView() {
                   {t("taste.confidence", { pct: Math.round(conf * 100) })}
                 </span>
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-faint">
-                {t("taste.confidenceHelp")}
-              </p>
             </section>
 
             {/* ── Öneri kalitesi (A3) ────────────────────────────────────── */}
@@ -254,9 +251,6 @@ export default function TasteView() {
                         );
                       })}
                     </div>
-                    <p className="mt-1.5 text-xs text-faint">
-                      {t("taste.weeklyHelp")}
-                    </p>
                   </div>
                 )}
               </section>
@@ -270,8 +264,6 @@ export default function TasteView() {
                   {t("taste.artists")}
                 </h2>
               </div>
-              <p className="mb-3 text-xs text-faint">{t("taste.artistsHelp")}</p>
-
               {rows.map((r) => {
                 const w = prefWeight(r.artist);
                 return (
@@ -400,10 +392,6 @@ export default function TasteView() {
               </section>
             )}
 
-            <p className="mt-8 flex items-center gap-1.5 text-xs text-faint">
-              <Network size={12} />
-              {t("taste.footer")}
-            </p>
           </>
         )}
       </div>

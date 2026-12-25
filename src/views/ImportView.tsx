@@ -157,10 +157,7 @@ export default function ImportView() {
 
   return (
     <div className="flex h-full flex-col overflow-y-auto">
-      <ViewHeader
-        title={t("import.title")}
-        subtitle={t("import.subtitle")}
-      />
+      <ViewHeader title={t("import.title")} />
 
       <div className="mx-auto w-full max-w-2xl px-8">
         <LocalImport />
@@ -174,7 +171,7 @@ export default function ImportView() {
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && detected && !busy && doImport()}
-            placeholder="https://music.youtube.com/playlist?list=…  ·  RSNC1:…"
+            placeholder="Spotify · YouTube Music · YouTube · RSNC1:…"
             className="flex-1 bg-transparent text-sm outline-none placeholder:text-faint"
           />
           <button
@@ -259,16 +256,6 @@ export default function ImportView() {
             <span>{error}</span>
           </div>
         )}
-
-        <div className="mt-6 rounded-lg border border-border bg-surface/50 p-5 text-sm leading-relaxed text-muted">
-          <p className="mb-2 font-medium text-text">{t("import.howTitle")}</p>
-          <p>{t("import.howYt")}</p>
-          <p className="mt-2">
-            <b className="text-text">{t("import.howSpotifyBold")}</b>
-            {t("import.howSpotify")}
-          </p>
-          <p className="mt-2 text-faint">{t("import.howSpotifyNote")}</p>
-        </div>
       </div>
     </div>
   );
@@ -317,12 +304,9 @@ function LocalImport() {
 
   return (
     <section className="mb-8">
-      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-faint">
+      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-faint">
         {t("import.localHeader")}
       </div>
-      <p className="mb-3 text-xs leading-relaxed text-muted">
-        {t("import.localDesc")}
-      </p>
       <div className="flex flex-wrap gap-2">
         <button
           onClick={() => void run(pickLocalFiles)}

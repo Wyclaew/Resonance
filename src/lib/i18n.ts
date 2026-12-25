@@ -152,7 +152,6 @@ const tr = {
   "filter.acoustic": "Akustik",
   "filter.classical": "Klasik",
   "settings.blockedHeader": "Engellenen sanatçılar",
-  "settings.blockedDesc": "Keşfette \"önerme\" dediklerin. Kaldırmak için tıkla.",
   "settings.unblock": "Engeli kaldır",
   "settings.autoDownload": "Otomatik çevrimdışı indirme",
   "settings.autoDownloadDesc":
@@ -196,7 +195,6 @@ const tr = {
   "profile.changeAvatar": "Profil fotoğrafını değiştir",
   "profile.avatarTooBig": "Fotoğraf çok büyük (en fazla 8 MB).",
   "stats.title": "Dinleme etkinliği",
-  "stats.subtitle": "Neyi ne zaman dinledin — tüm cihazların ortak.",
   "stats.days": "{n} gün",
   "stats.year": "1 yıl",
   "stats.listened": "dinleme",
@@ -204,8 +202,6 @@ const tr = {
   "stats.plays": "çalma",
   "stats.artists": "sanatçı",
   "stats.newArtists": "yeni sanatçı",
-  "stats.summary":
-    "Bu aralıkta {hours} saat müzik dinledin, {plays} çalma yaptın ve {artists} yeni sanatçı keşfettin. En çok dinlediğin: {top}.",
   "stats.byHour": "Saate göre dağılım",
   "stats.topArtists": "En çok dinlenen sanatçılar",
   "stats.topTracks": "En çok dinlenen şarkılar",
@@ -227,16 +223,16 @@ const tr = {
   "sync.resumedFrom": "{device} cihazındaki sıra yüklendi — çalmaya basınca devam eder",
   "discover.randomBlocked": "Filtre seçiliyken rastgele kullanılamaz — önce filtreleri temizle",
   "discover.pickFilterFirst": "Önce bir tür veya ruh hali seç (ya da Rastgele'ye bas)",
+  "playlist.nowPlaying": "Çalıyor",
+  "playlist.nowPaused": "Duraklatıldı",
+  "playlist.more": "Liste seçenekleri",
+  "playlist.style": "Tarz",
   "playlist.playOptions": "Çalma seçenekleri",
   "playlist.playOrdered": "Sırayla çal",
-  "playlist.playOrderedHint": "Liste sırasına göre",
   "playlist.playShuffled": "Rastgele çal",
-  "playlist.playShuffledHint": "Sadece bu listeden, karışık",
   "playlist.playSmart": "Önerili rastgele",
-  "playlist.playSmartHint": "Karışık + araya Resonance önerileri",
   "device.pick": "Başka cihaz",
   "device.pickTitle": "Başka bir cihazdaki sırayı getir",
-  "device.pickHint": "Hangi cihazdaki sırayı buraya getirelim?",
   "device.queueInfo": "{count} şarkı · {title}",
   "device.loaded": "{device} cihazındaki sıra yüklendi",
   "device.minsAgo": "{n} dk önce",
@@ -251,14 +247,10 @@ const tr = {
   "discover.saveQueueDone": "{count} şarkı \"{name}\" listesine kaydedildi",
   "discover.saveQueueFailed": "Liste kaydedilemedi",
   "settings.diagnose": "İndirme sorunu mu var?",
-  "settings.diagnoseDesc":
-    "Şarkılar açılmıyorsa bu testi çalıştır: yt-dlp/ffmpeg durumunu ve gerçek bir indirmeyi kontrol eder, nerede takıldığını söyler.",
   "settings.diagnoseRun": "Testi çalıştır",
   "settings.diagnoseRunning": "Test ediliyor…",
   "settings.diagnoseCopy": "Raporu kopyala",
   "import.localHeader": "Kendi müzik dosyaların",
-  "import.localDesc":
-    "Bilgisayarındaki şarkıları ekle — dosyalar kopyalanmaz, yerinde çalınır. Resonance bunları da öğrenir ve önerilerine katar.",
   "import.musicFilter": "Müzik",
   "import.pickFiles": "Dosya seç",
   "import.pickFolder": "Klasör seç",
@@ -268,9 +260,9 @@ const tr = {
   "import.localFailed": "Dosyalar eklenemedi",
   "import.fromLink": "Bağlantıdan içe aktar",
   "search.modeTrack": "Şarkı / sanatçı",
+  "search.lyricsPlaceholder": "Aklındaki sözü yaz",
   "search.modeLyrics": "Sözden bul",
   "smart.header": "Akıllı listeler",
-  "smart.headerDesc": "Kendini güncelleyen listeler — dinledikçe değişir.",
   "smart.mostPlayed": "Son 30 günün favorileri",
   "smart.mostPlayedDesc": "Bu ay en çok çaldıkların",
   "smart.completed": "Sonuna kadar dinlediklerin",
@@ -290,6 +282,7 @@ const tr = {
   "artist.noHistory": "Bu sanatçıyı henüz dinlememişsin.",
   "artist.acceptance": "Önerdiğimde %{pct} oranında dinliyorsun.",
   "artist.tracks": "Parçalar",
+  "artist.more": "Diğer şarkıları",
   "artist.noTracks": "Bu sanatçıdan kayıtlı parça yok.",
   "trackDetail.never": "Bu şarkıyı henüz dinlemedin.",
   "trackDetail.plays": "çalma",
@@ -301,17 +294,11 @@ const tr = {
   "trackDetail.open": "Şarkı detayı",
   "sleep.afterTrack": "Şarkı bitince dur",
   "settings.queueEnd": "Kuyruk bitince",
-  "settings.queueEndDesc":
-    "Liste bittiğinde ne olsun? Öneriyle devam etmek müziği hiç kesmez.",
   "settings.queueEndRecommend": "Öneriyle devam et",
   "settings.queueEndRepeat": "Listeyi tekrarla",
   "settings.queueEndStop": "Dur",
   "settings.sleepFade": "Uykuda sesi kıs",
-  "settings.sleepFadeDesc":
-    "Uyku zamanlayıcısı dolarken ses kademeli kısılır — müzik aniden kesilip seni uyandırmaz.",
   "settings.problems": "Son sorunlar",
-  "settings.problemsDesc":
-    "Bildirimler kaybolur; tekrar eden hatalar burada birikir (aynı hata tek satırda sayılır).",
   "settings.problemsNone": "Kayıtlı sorun yok.",
   "settings.problemsClear": "Temizle",
   "settings.crossfade": "Şarkı geçişi",
@@ -367,27 +354,19 @@ const tr = {
   "wrapped.copyTop": "En çok: {list}",
   "wrapped.copyRec": "Resonance {count} öneri yaptı, {accepted} tanesi tuttu",
   "taste.title": "Zevk profilin",
-  "taste.subtitle": "Resonance seni nasıl tanıyor — ve nerede yanılıyor.",
   "taste.refresh": "Yenile",
   "taste.loading": "Model okunuyor…",
   "taste.empty":
     "Henüz yeterli sinyal yok. Biraz dinle ve oy ver; profil kendiliğinden oluşur.",
   "taste.nowContext": "Şu anki bağlam",
-  "taste.nowSummary": "{context} — bu dilimde {plays} dinleme kaydın var.",
   "taste.confidence": "%{pct} güven",
-  "taste.confidenceHelp":
-    "Güven, bu dilimde ne kadar tutarlı dinlediğine bakar. Düşükse tahmin neredeyse hiç uygulanmaz — yani tutmayan tahmin kendiliğinden susar.",
   "taste.quality": "Öneri kalitesi",
   "taste.acceptRate": "kabul oranı",
   "taste.discoveryRate": "yeni sanatçıda",
   "taste.graphArtists": "grafikteki tohum",
   "taste.graphEdges": "{n} bağlantı",
   "taste.ofN": "{n} öneride",
-  "taste.weeklyHelp":
-    "Haftalık kabul oranı: önerdiklerimin en az %40'ı dinlenenlerin payı. Düşüyorsa model senden uzaklaşıyor demektir.",
   "taste.artists": "Sanatçı yakınlığı",
-  "taste.artistsHelp":
-    "Bu sıralamayı öneri motorunun kendisi kullanıyor. Yüzde, o sanatçıyı önerdiğimde gerçekten dinlenme oranıdır.",
   "taste.less": "Daha az öner",
   "taste.more": "Daha çok öner",
   "taste.block": "Bir daha önerme",
@@ -395,8 +374,6 @@ const tr = {
   "taste.byContext": "Saate göre profil",
   "taste.noPrediction": "henüz tahmin yok",
   "taste.blocked": "Engellenenler",
-  "taste.footer":
-    "Komşuluk grafiği radyo sonuçlarından kendiliğinden büyür ve bu cihaza özeldir.",
   "taste.weekday": "Hafta içi",
   "taste.weekend": "Hafta sonu",
   "taste.part.lateNight": "gece geç",
@@ -415,9 +392,6 @@ const tr = {
   "home.goodDay": "İyi günler",
   "home.goodEvening": "İyi akşamlar",
   "home.goodNight": "İyi geceler",
-  "home.subtitle": "Gün ve saate göre, kaldığın yerden devam et.",
-  "home.contextHint":
-    "Şu an {time} · {day}. Oy verdikçe öneriler bu bağlama göre keskinleşir.",
   "home.discoveryTitle": "Resonance Keşfi",
   "home.discoveryPreparing": "Keşif hazırlanıyor…",
   "home.discoveryDesc": "Zevkini öğrenen algoritma, sana göre yeni şarkılar çalsın — sonsuz keşif.",
@@ -431,16 +405,12 @@ const tr = {
   "home.noData": "Yeterli veri yok — birkaç şarkıya oy vererek başla",
 
   // — Arama
-  "search.title": "Ara",
   "search.placeholder": "Ne dinlemek istersin?",
-  "search.recent": "Son aramalar",
-  "search.hint": "YouTube üzerinde şarkı, sanatçı veya albüm ara — yazdıkça gelir.",
   "search.tauriOnly": "Arama yalnızca uygulama içinde çalışır (web önizlemesi değil).",
   "search.noResults": "Sonuç bulunamadı.",
 
   // — Kütüphane / İndirilenler
   "library.title": "Kütüphane",
-  "library.subtitle": "Çalma listelerin ve indirdiklerin.",
   "library.newList": "Yeni liste",
   "library.emptyState":
     "Henüz çalma listen yok. \"Yeni liste\" ile oluştur ya da İçe Aktar'dan Spotify / YouTube Music listesi getir.",
@@ -484,8 +454,6 @@ const tr = {
 
   // — İçe aktarma
   "import.title": "İçe Aktar",
-  "import.subtitle":
-    "Spotify / YouTube Music çalma listesi linkini ya da Resonance paylaşım kodunu yapıştır.",
   "import.button": "İçe Aktar",
   "import.detected": "Algılandı: {source}",
   "import.srcSpotify": "Spotify çalma listesi",
@@ -504,14 +472,6 @@ const tr = {
   "import.openList": "Listeyi aç",
   "import.partial":
     "Bu listede {total} şarkı var ama {count} tanesi alınabildi. YouTube giriş yapılmadan en fazla ~100 şarkı veriyor (ya da liste özel). Tümünü almak için Ayarlar → Entegrasyonlar'dan YouTube tarayıcını seç, sonra tekrar dene.",
-  "import.howTitle": "Nasıl çalışır?",
-  "import.howYt":
-    "YouTube / YouTube Music çalma listeleri anahtarsız, doğrudan içe aktarılır. Paylaşım kodu (RSNC1:…) ile bir arkadaşının listesini uygulamana kopyalayabilirsin. Ses YouTube'dan çalar.",
-  "import.howSpotifyBold": "Spotify de anahtarsız",
-  "import.howSpotify":
-    " — herkese açık bir listenin linkini yapıştırman yeterli. Spotify'ın sesi alınamadığı için şarkılar YouTube'da eşleştirilip oradan çalar.",
-  "import.howSpotifyNote":
-    "Not: Anahtarsız yol bir listeden en fazla 100 şarkı okur. Daha uzun listelerin tamamı için Ayarlar → Entegrasyonlar'dan tek seferlik ücretsiz Spotify anahtarı girebilirsin (opsiyonel).",
 
   // — Ayarlar: kategoriler
   "settings.title": "Ayarlar",
@@ -528,11 +488,7 @@ const tr = {
   "settings.recTitle": "Resonance önerileri",
   "settings.recDesc": "Çalma listesi dinlerken araya önerilen şarkılar eklensin.",
   "settings.recYouTube": "YouTube'dan benzer",
-  "settings.recYouTubeDesc":
-    "Sevdiğin şarkı ve sanatçıların YouTube Music radyosundan benzerlerini bulur. Yeni keşif.",
   "settings.recLibrary": "Kendi playlistlerim",
-  "settings.recLibraryDesc":
-    "Diğer çalma listelerin ve indirdiklerin arasından o anki bağlama uyanları önerir.",
   "settings.karmaHalfLife": "Karma yarı ömrü",
   "settings.karmaHalfLifeDesc":
     "Oyların ne kadar sürede yarı değere düşeceği (gün). Düşük = daha hızlı unutur.",
@@ -540,19 +496,13 @@ const tr = {
   "settings.recSourcesHeader": "Öneriler nereden gelsin?",
   "settings.recNoSource": "En az bir kaynak açık olmalı, yoksa öneri gelmez.",
   "settings.karmaHeader": "Karma",
-  "settings.recIntro":
-    "Resonance, hangi gün ve saatte neyi dinlediğini ve oyladığını öğrenir; çalma listelerin de sinyal sayılır. Bu öneriler \"✦ Resonance\" rozetiyle işaretlenir; dilersen geçersin.",
   "settings.ytCookiesIntro":
     "YouTube, giriş yapılmadan bir çalma listesinin en fazla ~100 şarkısını verir ve özel listelere izin vermez. Tarayıcını seçersen uygulama, o tarayıcıdaki YouTube oturumunu (çerezleri) kullanır: tüm şarkılar (100+), özel listelerin ve daha az bot engeli. Çerezler cihazında kalır, hiçbir yere gönderilmez.",
-  "settings.spotifyIntro":
-    "Spotify'ın sesi alınamaz; bir Spotify listesini içe aktarınca şarkı adları okunur ve YouTube'da eşleştirilip oradan çalınır. Anahtar gerekmez — İçe Aktar'a herkese açık listenin linkini yapıştırman yeterli.",
   "settings.spotifyOptional":
     "Aşağıdaki alanlar opsiyonel: anahtarsız yol bir listeden en fazla 100 şarkı okur. Daha uzun listelerin tamamını almak istersen developer.spotify.com adresinden tek seferlik ücretsiz bir anahtar gir:",
 
   // — Ayarlar: entegrasyonlar
   "settings.cookiesBrowser": "Hesap için tarayıcı",
-  "settings.cookiesBrowserDesc":
-    "Hangi tarayıcıdaki YouTube oturumun kullanılsın? O tarayıcıda YouTube'a giriş yapmış olmalısın.",
   "settings.off": "Kapalı",
   "settings.updateYtdlp": "İndirme aracını güncelle",
   "settings.updateYtdlpDesc":
@@ -563,7 +513,6 @@ const tr = {
   "settings.spotifySecretHint": "Gizli tut; kimseyle paylaşma.",
   "settings.spotifyKeysHelp":
     "developer.spotify.com → Dashboard → Create app → Client ID ve Client Secret'ı buraya yapıştır (Redirect URI zorunlu değil). Anahtarlar cihazında kalır.",
-  "settings.clientIdDesc": "Spotify Developer Dashboard'dan",
   "toast.addedToPlaylist": "\"{name}\" listesine eklendi",
   "toast.alreadyInPlaylist": "Bu şarkı \"{name}\" listesinde zaten var",
   "addTo.already": "Bu listede var",
@@ -576,20 +525,16 @@ const tr = {
 
   // — Ayarlar: oynatma
   "settings.rememberVolume": "Ses düzeyini hatırla",
-  "settings.rememberVolumeDesc": "Uygulama en son ses düzeyiyle açılır.",
   "settings.prefetch": "Sıradakini önceden indir",
   "settings.prefetchDesc":
     "Bir sonraki şarkıyı arka planda hazırlar → geçiş anlık olur. Biraz daha veri kullanır.",
   "settings.autostart": "Bilgisayar açılışında başlat",
-  "settings.autostartDesc": "Windows/macOS oturumu açıldığında Resonance otomatik çalışsın.",
 
   // — Ayarlar: depolama
   "settings.tempCache": "Geçici önbellek",
   "settings.tempCacheDesc":
     "Çaldığın ama indirmediğin şarkılar. Silmek güvenli; gerekince yeniden alınır.",
   "settings.downloadsKept": "İndirilenler",
-  "settings.downloadsKeptDesc":
-    "Çevrimdışı için kalıcı tuttukların. Önbellek temizlemede silinmez.",
   "settings.clearCache": "Önbelleği temizle",
 
   // — Ayarlar: kısayollar
@@ -597,8 +542,6 @@ const tr = {
   "settings.scSeek": "5 sn ileri / geri",
   "settings.scVolume": "Ses +/−",
   "settings.scMute": "Sessize al",
-  "settings.scIntro": "Uygulama açıkken (yazı kutuları hariç) geçerli kısayollar:",
-  "settings.scNote": "Medya tuşları uygulama arka plandayken de çalışır.",
   "settings.sec30": "30 saniye",
   "settings.min1": "1 dakika",
   "settings.min15": "1.5 dakika",
@@ -614,7 +557,6 @@ const tr = {
 
   // — Ayarlar: görünüm
   "settings.accentColor": "Vurgu rengi",
-  "settings.accentColorDesc": "Butonlar ve etkin öğelerdeki vurgu rengi.",
   "settings.amber": "Kehribar",
   "settings.green": "Yeşil",
   "settings.teal": "Deniz",
@@ -637,11 +579,6 @@ const tr = {
 
   // — Ayarlar: veri
   "settings.version": "Sürüm",
-  "about.tagline":
-    "Hafif, karma tabanlı kişisel müzik oynatıcı. Ses YouTube'dan (yt-dlp) gelir; Spotify / YouTube Music listeleri içe aktarılır.",
-  "about.disclaimer":
-    "Kişisel kullanım içindir. YouTube'dan ses çekmek YouTube Hizmet Şartları'na aykırı olabilir; bu uygulamayı kendi sorumluluğunda kullan.",
-  "about.builtWith": "Tauri · React · rodio · yt-dlp · ffmpeg ile yapıldı.",
   "about.madeBy": "Yapımcı",
   // — Hesap & Senkron
   "account.thisDevice": "Bu cihaz",
@@ -762,7 +699,12 @@ const tr = {
 
   // — Uyku zamanlayıcı
   "sleep.title": "Uyku zamanlayıcı",
-  "sleep.minutes": "{n} dakika",
+  "sleep.minShort": "{n} dk",
+  "sleep.hours": "Saat",
+  "sleep.minutesLabel": "Dakika",
+  "sleep.hourUnit": "sa",
+  "sleep.minUnit": "dk",
+  "sleep.start": "Başlat",
   "sleep.remaining": "{n} dk kaldı",
 
   // — Çalma listesine ekle
@@ -794,7 +736,6 @@ const tr = {
   "remote.handoffSent": "{device} cihazına gönderildi.",
   "remote.handoffFailed": "Gönderilemedi — oturum açık mı?",
   "remote.handoffTitle": "Başka cihazda çal",
-  "remote.handoffHint": "Çalan şarkı, sırası ve saniyesiyle seçtiğin cihaza geçer; orada uygulama açık ve oturum açık olmalı.",
   "remote.handoffNone": "Henüz başka cihaz görülmedi.",
   "remote.lastSeen": "{ago} görüldü",
   "profile.avatarEdit": "Profil fotoğrafı",
@@ -856,7 +797,6 @@ const tr = {
   "playlist.sortAddedNew": "Eklenme (yeni → eski)",
   "playlist.sortAddedOld": "Eklenme (eski → yeni)",
   "playlist.sortDuration": "Süre (uzun → kısa)",
-  "playlist.sortNote": "Sıralama yalnız görünümü değiştirir; listenin kendi sırası bozulmaz. Çıkış tarihi YouTube parçalarında bilinmiyor.",
   "playlist.selectMode": "Seç",
   "playlist.selectedCount": "{n} seçili",
   "playlist.selectAll": "Tümünü seç",
@@ -944,8 +884,6 @@ const tr = {
   "onb.shortcutsBody":
     "⌘/Ctrl+K komut paletini, ⌘/Ctrl+B yan paneli açar. Boşluk oynat/duraklat. Kulaklık ve klavyendeki medya tuşları da çalışır.",
   "settings.eq": "Ekolayzer",
-  "settings.eqDesc":
-    "5 bantlı ekolayzer. Bas artırınca kırpılma olmasın diye ses otomatik kısılır. Bu cihaza özeldir.",
   "settings.eqPreset": "Hazır ayar",
   "settings.eqPreamp": "Ön kazanç",
   "settings.eqReset": "Sıfırla",
@@ -1094,7 +1032,6 @@ const en: Record<TrKey, string> = {
   "filter.acoustic": "Acoustic",
   "filter.classical": "Classical",
   "settings.blockedHeader": "Blocked artists",
-  "settings.blockedDesc": "Artists you told Discover not to recommend. Click to unblock.",
   "settings.unblock": "Unblock",
   "settings.autoDownload": "Auto offline downloads",
   "settings.autoDownloadDesc":
@@ -1137,7 +1074,6 @@ const en: Record<TrKey, string> = {
   "profile.changeAvatar": "Change profile photo",
   "profile.avatarTooBig": "Image too large (8 MB max).",
   "stats.title": "Listening activity",
-  "stats.subtitle": "What you played and when — shared across your devices.",
   "stats.days": "{n} days",
   "stats.year": "1 year",
   "stats.listened": "listened",
@@ -1145,8 +1081,6 @@ const en: Record<TrKey, string> = {
   "stats.plays": "plays",
   "stats.artists": "artists",
   "stats.newArtists": "new artists",
-  "stats.summary":
-    "In this range you listened for {hours} hours across {plays} plays and discovered {artists} new artists. Most played: {top}.",
   "stats.byHour": "By hour of day",
   "stats.topArtists": "Top artists",
   "stats.topTracks": "Top tracks",
@@ -1167,16 +1101,16 @@ const en: Record<TrKey, string> = {
   "sync.resumedFrom": "Loaded the queue from {device} — press play to continue",
   "discover.randomBlocked": "Random is unavailable while filters are selected — clear them first",
   "discover.pickFilterFirst": "Pick a genre or mood first (or hit Random)",
+  "playlist.nowPlaying": "Playing",
+  "playlist.nowPaused": "Paused",
+  "playlist.more": "Playlist options",
+  "playlist.style": "Style",
   "playlist.playOptions": "Play options",
   "playlist.playOrdered": "Play in order",
-  "playlist.playOrderedHint": "Follows the list order",
   "playlist.playShuffled": "Shuffle",
-  "playlist.playShuffledHint": "This playlist only, shuffled",
   "playlist.playSmart": "Smart shuffle",
-  "playlist.playSmartHint": "Shuffled + Resonance picks mixed in",
   "device.pick": "Other device",
   "device.pickTitle": "Bring the queue from another device",
-  "device.pickHint": "Which device's queue should we load here?",
   "device.queueInfo": "{count} tracks · {title}",
   "device.loaded": "Loaded the queue from {device}",
   "device.minsAgo": "{n} min ago",
@@ -1191,15 +1125,11 @@ const en: Record<TrKey, string> = {
   "discover.saveQueueDone": "Saved {count} tracks to \"{name}\"",
   "discover.saveQueueFailed": "Could not save the playlist",
   "settings.diagnose": "Downloads not working?",
-  "settings.diagnoseDesc":
-    "If tracks won't start, run this: it checks yt-dlp/ffmpeg and performs a real download, then tells you where it breaks.",
   "settings.diagnoseRun": "Run test",
   "settings.diagnoseRunning": "Testing…",
   "settings.diagnoseCopy": "Copy report",
   "trackDetail.never": "You haven't played this track yet.",
   "import.localHeader": "Your own music files",
-  "import.localDesc":
-    "Add tracks from this computer — files are not copied, they play in place. Resonance learns from them too.",
   "import.musicFilter": "Music",
   "import.pickFiles": "Choose files",
   "import.pickFolder": "Choose folder",
@@ -1209,9 +1139,9 @@ const en: Record<TrKey, string> = {
   "import.localFailed": "Could not add the files",
   "import.fromLink": "Import from a link",
   "search.modeTrack": "Track / artist",
+  "search.lyricsPlaceholder": "Type the lyric you remember",
   "search.modeLyrics": "By lyrics",
   "smart.header": "Smart lists",
-  "smart.headerDesc": "Self-updating lists — they change as you listen.",
   "smart.mostPlayed": "Last 30 days",
   "smart.mostPlayedDesc": "What you played most this month",
   "smart.completed": "Played to the end",
@@ -1231,6 +1161,7 @@ const en: Record<TrKey, string> = {
   "artist.noHistory": "You have not played this artist yet.",
   "artist.acceptance": "You play {pct}% of what I recommend from them.",
   "artist.tracks": "Tracks",
+  "artist.more": "More songs",
   "artist.noTracks": "No known tracks from this artist.",
   "trackDetail.plays": "plays",
   "trackDetail.completed": "completed",
@@ -1240,17 +1171,11 @@ const en: Record<TrKey, string> = {
   "trackDetail.open": "Track details",
   "sleep.afterTrack": "Stop after this track",
   "settings.queueEnd": "When the queue ends",
-  "settings.queueEndDesc":
-    "What happens when the list runs out? Continuing with recommendations never stops the music.",
   "settings.queueEndRecommend": "Continue with recommendations",
   "settings.queueEndRepeat": "Repeat the list",
   "settings.queueEndStop": "Stop",
   "settings.sleepFade": "Fade out on sleep",
-  "settings.sleepFadeDesc":
-    "The volume ramps down as the sleep timer runs out, instead of cutting off abruptly.",
   "settings.problems": "Recent problems",
-  "settings.problemsDesc":
-    "Notifications disappear; recurring errors collect here (repeats are counted on one line).",
   "settings.problemsNone": "No problems recorded.",
   "settings.problemsClear": "Clear",
   "settings.crossfade": "Crossfade",
@@ -1305,27 +1230,19 @@ const en: Record<TrKey, string> = {
   "wrapped.copyTop": "Most played: {list}",
   "wrapped.copyRec": "Resonance made {count} recommendations, {accepted} landed",
   "taste.title": "Your taste profile",
-  "taste.subtitle": "How Resonance sees you — and where it gets you wrong.",
   "taste.refresh": "Refresh",
   "taste.loading": "Reading the model…",
   "taste.empty":
     "Not enough signal yet. Listen and vote a little; the profile builds itself.",
   "taste.nowContext": "Right now",
-  "taste.nowSummary": "{context} — {plays} plays recorded in this slot.",
   "taste.confidence": "{pct}% confidence",
-  "taste.confidenceHelp":
-    "Confidence reflects how consistent your listening is in this slot. When it's low the prediction barely applies — a guess that doesn't hold fades on its own.",
   "taste.quality": "Recommendation quality",
   "taste.acceptRate": "accepted",
   "taste.discoveryRate": "on new artists",
   "taste.graphArtists": "seeds in graph",
   "taste.graphEdges": "{n} links",
   "taste.ofN": "of {n} recommendations",
-  "taste.weeklyHelp":
-    "Weekly acceptance: the share of recommendations you played at least 40% of. A falling line means the model is drifting away from you.",
   "taste.artists": "Artist affinity",
-  "taste.artistsHelp":
-    "This is the very ranking the recommender uses. The percentage is how often that artist actually gets played when recommended.",
   "taste.less": "Recommend less",
   "taste.more": "Recommend more",
   "taste.block": "Never recommend",
@@ -1333,8 +1250,6 @@ const en: Record<TrKey, string> = {
   "taste.byContext": "Profile by time of day",
   "taste.noPrediction": "no prediction yet",
   "taste.blocked": "Blocked",
-  "taste.footer":
-    "The neighbour graph grows on its own from radio results and stays on this device.",
   "taste.weekday": "Weekday",
   "taste.weekend": "Weekend",
   "taste.part.lateNight": "late night",
@@ -1353,9 +1268,6 @@ const en: Record<TrKey, string> = {
   "home.goodDay": "Good afternoon",
   "home.goodEvening": "Good evening",
   "home.goodNight": "Good night",
-  "home.subtitle": "Tuned to your day and hour — pick up where you left off.",
-  "home.contextHint":
-    "It's {time} · {day}. The more you vote, the sharper your picks get for this context.",
   "home.discoveryTitle": "Resonance Discovery",
   "home.discoveryPreparing": "Preparing discovery…",
   "home.discoveryDesc":
@@ -1369,15 +1281,11 @@ const en: Record<TrKey, string> = {
   "home.smartShuffleHint": "Start smart shuffle from this playlist (picks mixed in)",
   "home.noData": "Not enough data yet — start by voting on a few tracks",
 
-  "search.title": "Search",
   "search.placeholder": "What do you want to listen to?",
-  "search.recent": "Recent searches",
-  "search.hint": "Search YouTube for a song, artist or album — results appear as you type.",
   "search.tauriOnly": "Search only works inside the app (not the web preview).",
   "search.noResults": "No results found.",
 
   "library.title": "Library",
-  "library.subtitle": "Your playlists and downloads.",
   "library.newList": "New playlist",
   "library.emptyState":
     "No playlists yet. Create one with \"New playlist\", or bring a Spotify / YouTube Music playlist in from Import.",
@@ -1419,8 +1327,6 @@ const en: Record<TrKey, string> = {
   "backup.importedList": "Imported playlist",
 
   "import.title": "Import",
-  "import.subtitle":
-    "Paste a Spotify / YouTube Music playlist link, or a Resonance share code.",
   "import.button": "Import",
   "import.detected": "Detected: {source}",
   "import.srcSpotify": "Spotify playlist",
@@ -1439,14 +1345,6 @@ const en: Record<TrKey, string> = {
   "import.openList": "Open playlist",
   "import.partial":
     "This playlist has {total} tracks but only {count} could be fetched. Without signing in, YouTube returns at most ~100 tracks (or the playlist is private). To get them all, pick your YouTube browser under Settings → Integrations and try again.",
-  "import.howTitle": "How does it work?",
-  "import.howYt":
-    "YouTube / YouTube Music playlists import directly, no key needed. With a share code (RSNC1:…) you can copy a friend's playlist into your app. Audio streams from YouTube.",
-  "import.howSpotifyBold": "Spotify needs no key either",
-  "import.howSpotify":
-    " — just paste the link to a public playlist. Spotify's audio can't be fetched, so tracks are matched on YouTube and played from there.",
-  "import.howSpotifyNote":
-    "Note: the keyless path reads at most 100 tracks from a playlist. For longer playlists you can add a one-time free Spotify key under Settings → Integrations (optional).",
 
   "settings.title": "Settings",
   "settings.catPlayback": "Playback",
@@ -1461,11 +1359,7 @@ const en: Record<TrKey, string> = {
   "settings.recTitle": "Resonance picks",
   "settings.recDesc": "Mix recommended tracks in while you listen to a playlist.",
   "settings.recYouTube": "Similar on YouTube",
-  "settings.recYouTubeDesc":
-    "Finds similar tracks from the YouTube Music radio of the songs and artists you like. New discoveries.",
   "settings.recLibrary": "My own playlists",
-  "settings.recLibraryDesc":
-    "Suggests tracks from your other playlists and downloads that fit the current context.",
   "settings.karmaHalfLife": "Karma half-life",
   "settings.karmaHalfLifeDesc":
     "How long until a vote decays to half its value (days). Lower = forgets faster.",
@@ -1473,18 +1367,12 @@ const en: Record<TrKey, string> = {
   "settings.recSourcesHeader": "Where should picks come from?",
   "settings.recNoSource": "At least one source must be on, otherwise you get no picks.",
   "settings.karmaHeader": "Karma",
-  "settings.recIntro":
-    "Resonance learns what you listen to and vote on, and at which day and hour; your playlists count as a signal too. These picks are marked with the \"✦ Resonance\" badge; skip them whenever you like.",
   "settings.ytCookiesIntro":
     "Without signing in, YouTube returns at most ~100 tracks of a playlist and won't allow private ones. If you pick your browser, the app uses that browser's YouTube session (cookies): all tracks (100+), your private playlists, and fewer bot checks. Cookies stay on your device and are never sent anywhere.",
-  "settings.spotifyIntro":
-    "Spotify's audio can't be fetched; when you import a Spotify playlist the track names are read, matched on YouTube, and played from there. No key needed — just paste a public playlist link into Import.",
   "settings.spotifyOptional":
     "The fields below are optional: the keyless path reads at most 100 tracks from a playlist. To get longer playlists in full, add a one-time free key from developer.spotify.com:",
 
   "settings.cookiesBrowser": "Browser for account",
-  "settings.cookiesBrowserDesc":
-    "Which browser's YouTube session should be used? You must be signed in to YouTube in that browser.",
   "settings.off": "Off",
   "settings.updateYtdlp": "Update the download tool",
   "settings.updateYtdlpDesc":
@@ -1495,7 +1383,6 @@ const en: Record<TrKey, string> = {
   "settings.spotifySecretHint": "Keep it secret; don't share it with anyone.",
   "settings.spotifyKeysHelp":
     "developer.spotify.com → Dashboard → Create app → paste the Client ID and Client Secret here (a Redirect URI isn't required). Keys stay on your device.",
-  "settings.clientIdDesc": "From the Spotify Developer Dashboard",
   "toast.addedToPlaylist": "Added to \"{name}\"",
   "toast.alreadyInPlaylist": "This track is already in \"{name}\"",
   "addTo.already": "Already in this playlist",
@@ -1507,27 +1394,21 @@ const en: Record<TrKey, string> = {
   "win.close": "Close",
 
   "settings.rememberVolume": "Remember volume",
-  "settings.rememberVolumeDesc": "The app opens at the volume you last used.",
   "settings.prefetch": "Prefetch next track",
   "settings.prefetchDesc":
     "Prepares the next track in the background → switching is instant. Uses a little more data.",
   "settings.autostart": "Launch at startup",
-  "settings.autostartDesc": "Start Resonance automatically when you sign in to Windows/macOS.",
 
   "settings.tempCache": "Temporary cache",
   "settings.tempCacheDesc":
     "Tracks you played but didn't download. Safe to clear; they're fetched again when needed.",
   "settings.downloadsKept": "Downloads",
-  "settings.downloadsKeptDesc":
-    "Tracks you keep for offline listening. Clearing the cache won't delete these.",
   "settings.clearCache": "Clear cache",
 
   "settings.scPlayPause": "Play / Pause",
   "settings.scSeek": "Seek 5s forward / back",
   "settings.scVolume": "Volume +/−",
   "settings.scMute": "Mute",
-  "settings.scIntro": "Shortcuts available while the app is open (except in text fields):",
-  "settings.scNote": "Media keys work even while the app is in the background.",
   "settings.sec30": "30 seconds",
   "settings.min1": "1 minute",
   "settings.min15": "1.5 minutes",
@@ -1542,7 +1423,6 @@ const en: Record<TrKey, string> = {
     "Headphone/keyboard play-pause-skip (even while the app is in the background)",
 
   "settings.accentColor": "Accent color",
-  "settings.accentColorDesc": "The accent color on buttons and active items.",
   "settings.amber": "Amber",
   "settings.green": "Green",
   "settings.teal": "Teal",
@@ -1563,11 +1443,6 @@ const en: Record<TrKey, string> = {
   "settings.custom": "Custom…",
   "settings.minutes": "min",
   "settings.version": "Version",
-  "about.tagline":
-    "A lightweight, karma-based personal music player. Audio comes from YouTube (yt-dlp); Spotify / YouTube Music playlists can be imported.",
-  "about.disclaimer":
-    "For personal use. Fetching audio from YouTube may conflict with YouTube's Terms of Service; use this app at your own risk.",
-  "about.builtWith": "Built with Tauri · React · rodio · yt-dlp · ffmpeg.",
   "about.madeBy": "Made by",
   "account.thisDevice": "This device",
   "account.deviceDesc": "The ID that identifies this device in sync.",
@@ -1683,7 +1558,12 @@ const en: Record<TrKey, string> = {
   "lyrics.offsetValue": "{v} s",
 
   "sleep.title": "Sleep timer",
-  "sleep.minutes": "{n} minutes",
+  "sleep.minShort": "{n} min",
+  "sleep.hours": "Hours",
+  "sleep.minutesLabel": "Minutes",
+  "sleep.hourUnit": "h",
+  "sleep.minUnit": "min",
+  "sleep.start": "Start",
   "sleep.remaining": "{n} min left",
 
   "addTo.title": "Add to playlist",
@@ -1711,7 +1591,6 @@ const en: Record<TrKey, string> = {
   "remote.handoffSent": "Sent to {device}.",
   "remote.handoffFailed": "Couldn't send — are you signed in?",
   "remote.handoffTitle": "Play on another device",
-  "remote.handoffHint": "The song, its queue and position move to the device you pick; the app must be open and signed in there.",
   "remote.handoffNone": "No other device seen yet.",
   "remote.lastSeen": "seen {ago}",
   "profile.avatarEdit": "Profile photo",
@@ -1773,7 +1652,6 @@ const en: Record<TrKey, string> = {
   "playlist.sortAddedNew": "Added (new → old)",
   "playlist.sortAddedOld": "Added (old → new)",
   "playlist.sortDuration": "Length (long → short)",
-  "playlist.sortNote": "Sorting only changes the view; the playlist keeps its own order. Release date is unknown for YouTube tracks.",
   "playlist.selectMode": "Select",
   "playlist.selectedCount": "{n} selected",
   "playlist.selectAll": "Select all",
@@ -1860,8 +1738,6 @@ const en: Record<TrKey, string> = {
   "onb.shortcutsBody":
     "⌘/Ctrl+K opens the command palette, ⌘/Ctrl+B toggles the sidebar. Space plays/pauses. Your headphone and keyboard media keys work too.",
   "settings.eq": "Equalizer",
-  "settings.eqDesc":
-    "5-band equalizer. Volume is lowered automatically when you boost so nothing clips. Applies to this device only.",
   "settings.eqPreset": "Preset",
   "settings.eqPreamp": "Preamp",
   "settings.eqReset": "Reset",

@@ -13,8 +13,10 @@ import { createPortal } from "react-dom";
 // çizmek (InfoHint ile aynı yöntem).
 //
 // Konum `fixed`; tetikleyicinin dikdörtgeninden hesaplanır, sığmazsa ters
-// yöne açılır, ekrandan taşmaz. Dışarı tıklama ve Esc kapatır; kaydırma ve
-// pencere boyutu değişince yeniden konumlanır.
+// yöne açılır, ekrandan taşmaz. Dışarı tıklama ve Esc kapatır; kaydırma,
+// pencere boyutu ve İÇERİK boyu değişince yeniden konumlanır (alt sayfaya geçen
+// menü ekranın altına taşıyordu). Yukarı açılan menü ALT kenarından sabitlenir:
+// içerik büyüyünce yukarı doğru uzar, tetikleyiciden kopmaz.
 // ═══════════════════════════════════════════════════════════════════════════
 
 interface Props {
@@ -32,6 +34,13 @@ interface Props {
   children: React.ReactNode;
 }
 
+interface Position {
+  left: number;
+  top?: number;
+  bottom?: number;
+  maxH: number;
+}
+
 const GAP = 6;
 const MARGIN = 8;
 
@@ -46,7 +55,8 @@ export default function Popover({
   children,
 }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number; maxH: number } | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<Position | null>(null);
 
   const place = () => {
     const a = anchor.current;
@@ -54,16 +64,26 @@ export default function Popover({
     if (!a || !box) return;
     const r = a.getBoundingClientRect();
     const w = width ?? box.offsetWidth;
-    const h = box.scrollHeight;
+    // scrollHeight kenarlığı saymaz; eklenmezse gereksiz kaydırma çubuğu çıkar.
+    const h = box.scrollHeight + box.offsetHeight - box.clientHeight;
     const below = window.innerHeight - r.bottom - GAP - MARGIN;
     const above = r.top - GAP - MARGIN;
     const goUp = placement === "up" ? !(above < h && below > above) : below < h && above > below;
     const maxH = Math.max(120, goUp ? above : below);
-    const shown = Math.min(h, maxH);
     let left = align === "end" ? r.right - w : r.left;
     left = Math.min(Math.max(MARGIN, left), window.innerWidth - w - MARGIN);
-    const top = goUp ? r.top - GAP - shown : r.bottom + GAP;
-    setPos({ left, top, maxH });
+    const next: Position = goUp
+      ? { left, bottom: window.innerHeight - r.top + GAP, maxH }
+      : { left, top: r.bottom + GAP, maxH };
+    setPos((prev) =>
+      prev &&
+      prev.left === next.left &&
+      prev.top === next.top &&
+      prev.bottom === next.bottom &&
+      prev.maxH === next.maxH
+        ? prev
+        : next
+    );
   };
 
   useLayoutEffect(() => {
@@ -97,7 +117,10 @@ export default function Popover({
     window.addEventListener("keydown", onKey);
     window.addEventListener("scroll", relayout, true);
     window.addEventListener("resize", relayout);
+    const observer = new ResizeObserver(relayout);
+    if (contentRef.current) observer.observe(contentRef.current);
     return () => {
+      observer.disconnect();
       document.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("scroll", relayout, true);
@@ -121,15 +144,16 @@ export default function Popover({
       style={{
         position: "fixed",
         left: pos?.left ?? -9999,
-        top: pos?.top ?? -9999,
+        top: pos ? pos.top : -9999,
+        bottom: pos?.bottom,
         width,
         maxHeight: pos?.maxH,
         zIndex: 80,
         visibility: pos ? "visible" : "hidden",
       }}
-      className={`animate-pop-in overflow-y-auto rounded-xl border border-border bg-surface/95 p-1.5 shadow-2xl shadow-black/40 backdrop-blur-xl ${className}`}
+      className={`animate-pop-in overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface/95 p-1.5 shadow-2xl shadow-black/40 backdrop-blur-xl ${className}`}
     >
-      {children}
+      <div ref={contentRef}>{children}</div>
     </div>,
     document.body
   );
