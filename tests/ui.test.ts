@@ -82,3 +82,20 @@ test("ağ yokken bölüm boş kalır, ağ dönünce yeniden denenir", async () =
   await moreFromArtist("Net Artist", known);
   assert.equal(countCalls("search_youtube"), before);
 });
+
+test("alt bardaki karışık düğmesi listenin türünü hatırlatır, Keşfet'te yazmaz", async () => {
+  const { usePlayerStore } = await import("../src/store/usePlayerStore");
+  const item = {
+    id: "youtube:x", source: "youtube" as const, sourceId: "x", title: "X", artist: "X",
+    durationMs: 1000, uid: "x", playlistId: "liste-c",
+  };
+  usePlayerStore.setState({ queue: [item], queueIndex: 0, current: item, shuffleMode: "off" });
+  usePlayerStore.getState().cycleShuffle();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(await loadPlayMode("liste-c"), "shuffle");
+  const other = { ...item, playlistId: "smart:night" };
+  usePlayerStore.setState({ current: other, shuffleMode: "off" });
+  usePlayerStore.getState().cycleShuffle();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(rows("SELECT 1 FROM settings WHERE key = 'playlist.playMode.smart:night'").length, 0);
+});

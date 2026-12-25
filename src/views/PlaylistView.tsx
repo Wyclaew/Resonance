@@ -17,7 +17,7 @@ import DuplicatesDialog from "../components/DuplicatesDialog";
 import PlayMenu from "../components/PlayMenu";
 import PlayingBars from "../components/PlayingBars";
 import PlaylistMoreMenu, { type SortMode } from "../components/PlaylistMoreMenu";
-import { loadPlayMode, savePlayMode, type PlayMode } from "../lib/playMode";
+import { loadPlayMode, playModeOf, savePlayMode, type PlayMode } from "../lib/playMode";
 import { usePlayingList } from "../lib/usePlayingList";
 import PlaylistStyleDialog from "../components/PlaylistStyleDialog";
 import { getPlaylistStyle, hasStyle } from "../lib/playlistProfile";
@@ -152,6 +152,14 @@ export default function PlaylistView({ playlistId }: { playlistId: string | null
   const current = usePlayerStore((s) => s.current);
   const status = usePlayerStore((s) => s.status);
   const { playingId, moving } = usePlayingList();
+  // Alt bardaki karışık düğmesi bu listenin türünü değiştirince burada da görünsün.
+  const shuffleMode = usePlayerStore((s) => s.shuffleMode);
+  const shownShuffle = useRef(shuffleMode);
+  useEffect(() => {
+    if (shownShuffle.current === shuffleMode) return;
+    shownShuffle.current = shuffleMode;
+    if (playingId === playlistId) setPlayMode(playModeOf(shuffleMode));
+  }, [shuffleMode, playingId, playlistId]);
   const playNow = usePlayerStore((s) => s.playNow);
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const startSmartShuffle = usePlayerStore((s) => s.startSmartShuffle);

@@ -19,6 +19,7 @@ import {
 import { recordPlay } from "../lib/history";
 import { recommendFor } from "../lib/playlistRadio";
 import { passesStyle } from "../lib/styleGate";
+import { playModeOf, savePlayMode } from "../lib/playMode";
 import {
   getPlaylistStyle,
   invalidatePlaylistTaste,
@@ -1038,6 +1039,15 @@ async function feedAndPlay(): Promise<void> {
 /** Karışığa girmeden önceki kuyruk sırası (öğe uid'leri) — kapanınca dönülür. */
 let preShuffleOrder: string[] | null = null;
 
+/** Alt bardan seçilen tür de listenin "son kullanılan" türüdür. */
+function rememberPlayMode(): void {
+  const { current, shuffleMode } = usePlayerStore.getState();
+  if (!isRealPlaylist(current?.playlistId)) return;
+  savePlayMode(current.playlistId, playModeOf(shuffleMode)).catch((e) =>
+    console.error("[resonance] oynatma türü kaydedilemedi:", e)
+  );
+}
+
 function reshuffleQueue<T extends { userQueued?: boolean }>(
   queue: T[],
   keepIndex: number
@@ -1872,6 +1882,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         shuffleMode: "off",
       });
     }
+    rememberPlayMode();
   },
   cycleRepeat: () => {
     const cur = get().repeat;

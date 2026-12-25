@@ -1,3 +1,4 @@
+import type { ShuffleMode } from "../types";
 import { getDb, isTauri } from "./db";
 import { setSetting } from "./settings";
 import { PLAY_MODE_PREFIX } from "./sync/engine";
@@ -14,6 +15,11 @@ const DEFAULT_MODE: PlayMode = "ordered";
 /** Bilinmeyen değer (eski/yeni sürümden) varsayılana düşer. */
 export function parsePlayMode(raw: string | null | undefined): PlayMode {
   return PLAY_MODES.find((m) => m === raw) ?? DEFAULT_MODE;
+}
+
+/** Oynatıcının karışık durumunun karşılığı. */
+export function playModeOf(shuffle: ShuffleMode): PlayMode {
+  return shuffle === "off" ? "ordered" : shuffle;
 }
 
 export async function loadPlayMode(playlistId: string): Promise<PlayMode> {
