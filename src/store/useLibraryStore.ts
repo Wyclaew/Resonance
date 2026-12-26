@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Track } from "../types";
 import { isTauri } from "../lib/db";
 import * as lib from "../lib/library";
+import { cacheCovers } from "../lib/covers";
 import { useSettingsStore } from "./useSettingsStore";
 import { useToastStore } from "./useToastStore";
 import { t } from "../lib/i18n";
@@ -63,6 +64,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         cookiesBrowser: useSettingsStore.getState().cookiesBrowser,
       });
       await lib.addDownload(track, file);
+      void cacheCovers([track]);
       set((s) => {
         const ids = new Set(s.downloadedIds).add(track.id);
         const dTo = new Set(s.downloadingIds);

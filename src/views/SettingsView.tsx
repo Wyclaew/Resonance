@@ -557,23 +557,21 @@ function PlaybackSettings() {
   }
   return (
     <div className="max-w-2xl">
-      <SettingRow
-        label={t("settings.rememberVolume")}
-      >
-        <Toggle
-          checked={s.rememberVolume}
-          onChange={(v) => s.update("rememberVolume", v)}
-        />
-      </SettingRow>
-      <SettingRow
-        label={t("settings.prefetch")}
-        description={t("settings.prefetchDesc")}
-      >
-        <Toggle
-          checked={s.prefetchEnabled}
-          onChange={(v) => s.update("prefetchEnabled", v)}
-        />
-      </SettingRow>
+      {/* Bu ikisi artık kendiliğinden açık. Yalnız önceden KAPATMIŞ olana
+          görünür: tercihi korunur, geri açabilir. */}
+      {!s.rememberVolume && (
+        <SettingRow label={t("settings.rememberVolume")}>
+          <Toggle checked={false} onChange={(v) => s.update("rememberVolume", v)} />
+        </SettingRow>
+      )}
+      {!s.prefetchEnabled && (
+        <SettingRow
+          label={t("settings.prefetch")}
+          description={t("settings.prefetchDesc")}
+        >
+          <Toggle checked={false} onChange={(v) => s.update("prefetchEnabled", v)} />
+        </SettingRow>
+      )}
       <SettingRow
         label={t("settings.queueEnd")}
       >
@@ -716,7 +714,6 @@ function StorageSettings() {
           onChange={(e) => {
             const q = e.target.value as "high" | "medium" | "low";
             updateSetting("audioQuality", q);
-            invoke("set_audio_quality", { quality: q }).catch(() => {});
           }}
           className="rounded-md border border-border bg-surface px-2 py-1.5 text-sm"
         >

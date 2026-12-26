@@ -16,6 +16,7 @@ import { onPlaceholders, onRemoteApplied, startSync, stopSync } from "./lib/sync
 import { loadPlaylistStyles } from "./lib/playlistProfile";
 import { LIBRARY_CHANGED_EVENT, repairPlaceholderTracks } from "./lib/placeholderRepair";
 import { maybeWeeklyCloudBackup } from "./lib/cloudBackup";
+import { cacheCovers } from "./lib/covers";
 import { startRemoteControl } from "./lib/remote";
 import { ensureDiscoverWeek } from "./lib/discoverWeek";
 // ⭐ Seyrek kullanılan görünümler tembel yüklenir (aşağıda, view importlarının yanında).
@@ -285,6 +286,13 @@ function MainApp() {
   useEffect(() => {
     if (settingsReady) pushEq(parseEq(eqJson));
   }, [eqJson, settingsReady]);
+  // Ses kalitesi indirme motorunda durur. Ayar senkronlandığı için başka
+  // cihazdan da değişebilir; yalnız açılışta bildirmek yetmiyordu.
+  const audioQuality = useSettingsStore((s) => s.audioQuality);
+  useEffect(() => {
+    if (!settingsReady || !isTauri()) return;
+    invoke("set_audio_quality", { quality: audioQuality }).catch(() => {});
+  }, [audioQuality, settingsReady]);
   const theme = useSettingsStore((s) => s.theme);
   const look = useSettingsStore((s) => parseLook(s.look));
   const powerSave = useSettingsStore((s) => s.powerSave);
@@ -408,8 +416,6 @@ function MainApp() {
             // kullanıcının seçtiği (daha küçük) sınır hiç uygulanmaz.
             // İndirilenler korunur; yalnız geçici dosyalar en eskiden silinir.
             void pruneAudioCache();
-            // Ses kalitesi tercihini indirme motoruna bildir (Rust global).
-            invoke("set_audio_quality", { quality: s.audioQuality }).catch(() => {});
             // Çevrimdışı hazırlık: en çok dinlenenleri arka planda indir.
             // Budamadan SONRA çağrılır — önce yer açılsın, sonra doldurulsun.
             void autoDownloadTopTracks((tr) =>
@@ -660,6 +666,10 @@ function MainApp() {
         })
         .catch(() => {});
       void maybeWeeklyCloudBackup();
+      // Eskiden inenlerin kapağı da tamamlansın, silinenlerinki gitsin.
+      // Liste okunamadıysa boş liste "hepsini sil" sayılmasın.
+      const { ready, downloads } = useLibraryStore.getState();
+      if (ready) void cacheCovers(downloads, true);
       void auditRelinks().then((n) => {
         if (n > 0) void useLibraryStore.getState().refresh();
       });
