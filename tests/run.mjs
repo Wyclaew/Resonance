@@ -52,6 +52,8 @@ try {
       "--no-warnings",
       "--test",
       "--test-timeout=20000",
+      // Çaların kendi bekçileri (45 sn yükleme, senkron) test bitince süreci açık tutmasın.
+      "--test-force-exit",
       ...readdirSync(out).map((f) => join(out, f)),
     ],
     { stdio: "inherit" }
