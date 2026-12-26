@@ -7,7 +7,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::audio::{AudioCmd, AudioHandle};
 use crate::spotify;
-use crate::ytdlp::{self, PlaylistMeta, SearchResult};
+use crate::native_dl::paths;
+use crate::ytdlp::{self, PlaylistMeta, Prepared, Purpose, SearchResult};
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -362,6 +363,9 @@ fn prewarm_semaphore() -> &'static tokio::sync::Semaphore {
 /// yiyordu. `native_dl::health()` son 20 indirmenin hızını ve hata oranını
 /// zaten ölçüyor — aynı veriyi burada da kullanıyoruz.
 ///
+/// Tavan 3 (eskiden 6): adres çözümü zaten sırayla yapılıyor (prepare.rs) ve
+/// yoğun paralel hazırlık çözülen adreslerin 403 almasına yol açıyordu.
+///
 /// ⚠️ play_track bu sınırı KULLANMAZ (çalma her zaman öncelikli); burada
 /// ayarlanan yalnız arka plan hazırlığı ve toplu indirmedir.
 static DL_PERMITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(3);
@@ -370,10 +374,6 @@ fn tune_dl_concurrency() {
     let (mbps, fails, _) = crate::native_dl::health();
     let want = if fails > 0.25 || (mbps > 0.0 && mbps < 0.8) {
         2
-    } else if mbps > 4.0 {
-        6
-    } else if mbps > 2.0 {
-        4
     } else {
         3
     };
@@ -615,7 +615,7 @@ pub fn cleanup_stream_files(app: &AppHandle) {
     };
     let mut n = 0;
     for e in rd.flatten() {
-        if e.file_name().to_string_lossy().ends_with(".stream.aac")
+        if e.file_name().to_string_lossy().contains(".stream.")
             && std::fs::remove_file(e.path()).is_ok()
         {
             n += 1;
@@ -672,165 +672,150 @@ pub async fn play_track(
     let sid = input.source_id.clone();
     let cookies = cookies_browser.clone();
 
-    // ⭐ İNDİRİRKEN ÇALMA (v1.8.1): şarkının TAMAMINI beklemeden başla.
+    // Baştan başlıyorsa dosyanın bitmesi BEKLENMEZ (indirirken çalma). Kaldığı
+    // yerden devamda atlama gerekir, yarım dosyada güvenilir değil → tam dosya.
     //
-    // Yalnızca gerçekten faydalı olduğu durumda denenir:
-    //  • dosya önbellekte YOKSA (varsa zaten anında çalıyor),
-    //  • baştan başlanıyorsa (resume varsa seek gerekir; yarım dosyada seek
-    //    güvenilir değil → normal yol).
-    // Herhangi bir aksilikte sessizce normal yola düşülür.
-    let cache_s = cache.clone();
-    let sid_s = sid.clone();
-    let cookies_s = cookies.clone();
-    let streamed = if input.resume_ms == 0 {
-        tauri::async_runtime::spawn_blocking(move || {
-            if ytdlp::is_cached_file(&cache_s, &sid_s) {
-                return None;
-            }
-            ytdlp::stream_audio(&cache_s, &sid_s, cookies_s.as_deref()).ok()
-        })
-        .await
-        .ok()
-        .flatten()
-    } else {
-        None
-    };
-
-    if let Some(h) = streamed {
-        if PLAY_GEN.load(Ordering::SeqCst) != my_gen {
-            return Ok(());
-        }
-        // ⭐ AKIŞ KURTARMA (v1.8.5): akış yarıda kesilirse şarkıyı ATLAMA —
-        // tam dosyayı indirip KALDIĞI SANİYEDEN devam et.
-        //
-        // Eksik dosyanın sonuna gelen ses motoru bunu "şarkı bitti" sanıp
-        // sıradakine geçiyordu; kullanıcının gördüğü "şarkılar 40-45.
-        // saniyede kendiliğinden atlıyor" davranışı buydu.
-        let done = h.done.clone();
-        let failed = h.failed.clone();
-        let app_w = app.clone();
-        let sid_w = sid.clone();
-        let cookies_w = cookies.clone();
-        let track_w = input.track_id.clone();
-        let dur_w = input.duration_ms;
-        let load_w = input.load_id;
-        let gain_w = input.gain;
-        let cache_w = cache.clone();
-        tauri::async_runtime::spawn(async move {
-            // Akışın bitmesini bekle (tamamlandı ya da koptu).
-            loop {
-                if done.load(Ordering::Relaxed) {
-                    break;
-                }
-                // Kullanıcı başka şarkıya geçtiyse beklemeyi SÜRDÜRMENİN
-                // anlamı yok: kurtarma zaten aşağıda iptal edilecek. Hızlı
-                // atlamalarda her parça için 4 Hz uyanan bir görev bırakırdı.
-                if PLAY_GEN.load(Ordering::SeqCst) != my_gen {
-                    return;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            }
-            if !failed.load(Ordering::Relaxed) {
-                return; // sorunsuz tamamlandı
-            }
-            // Kullanıcı bu arada başka şarkıya geçtiyse karışma.
-            if PLAY_GEN.load(Ordering::SeqCst) != my_gen {
-                return;
-            }
-            log::info!("akış koptu, tam indirmeye geçiliyor: {sid_w}");
-            let sid2 = sid_w.clone();
-            let ck = cookies_w.clone();
-            let full = tauri::async_runtime::spawn_blocking(move || {
-                ytdlp::ensure_audio(&cache_w, &sid2, ck.as_deref())
-            })
-            .await;
-            let Ok(Ok(path)) = full else {
-                if PLAY_GEN.load(Ordering::SeqCst) == my_gen {
-                    crate::audio::emit_error(&app_w, load_w, "akış kurtarılamadı");
-                }
-                return;
-            };
-            if PLAY_GEN.load(Ordering::SeqCst) != my_gen {
-                return;
-            }
-            // Kaldığı saniyeden devam et (ses motorunun kendi sayacı).
-            let pos = app_w
-                .try_state::<AudioHandle>()
-                .map(|st| st.shared.position_ms.load(Ordering::Relaxed))
-                .unwrap_or(0);
-            if let Some(st) = app_w.try_state::<AudioHandle>() {
-                st.send(AudioCmd::Load {
-                    path,
-                    duration_ms: dur_w,
-                    track_id: track_w,
-                    load_id: load_w,
-                    gain: gain_w,
-                    start_ms: pos,
-                    fade_ms: 0,
-                    stream_failed: None,
-                    growing: None,
-                });
-            }
-        });
-
-        audio.send(AudioCmd::Load {
-            path: h.path,
-            duration_ms: input.duration_ms,
-            track_id: input.track_id,
-            load_id: input.load_id,
-            gain: input.gain,
-            start_ms: 0,
-            fade_ms: input.fade_ms,
-            // Kopma bayrağı motora da verilir: yarım dosyanın sonu "bitti"
-            // sayılmasın (bkz. audio.rs).
-            stream_failed: Some(h.failed.clone()),
-            growing: Some(h.done),
-        });
-        return Ok(());
-    }
-
-    // ⭐ "HER ŞARKI BİR ŞEKİLDE İNSİN" (v1.8.4): tüm indirme katmanları
+    // ⭐ "HER ŞARKI BİR ŞEKİLDE İNSİN" (v1.8.4): tüm indirme yolları
     // tükendiyse pes etme — aynı şarkının BAŞKA bir yüklemesini bul ve onu
     // indir. Video kaldırılmış/bölge kısıtlı/inatla 403 veriyor olabilir;
     // eskiden bu durumda şarkı sessizce atlanıyordu.
+    let purpose = Purpose::Play {
+        stream: input.resume_ms == 0,
+    };
     let title = input.title.clone();
     let artist = input.artist.clone();
     let app_alt = app.clone();
     let track_id_alt = input.track_id.clone();
-    let path = tauri::async_runtime::spawn_blocking(move || {
-        match ytdlp::ensure_audio(&cache, &sid, cookies.as_deref()) {
-            Ok(p) => Ok(p),
-            Err(first_err) => {
-                if title.trim().is_empty() {
-                    return Err(first_err);
-                }
-                let Some(alt) = ytdlp::find_alternative(
-                    &title,
-                    &artist,
-                    input.duration_ms,
-                    &sid,
-                    cookies.as_deref(),
-                ) else {
-                    return Err(first_err);
-                };
-                let p = ytdlp::ensure_audio(&cache, &alt.source_id, cookies.as_deref())?;
-                // Frontend'e bildir: `tracks` satırındaki kaynak GÜNCELLENSİN,
-                // yoksa her çalışta aynı ölü video yeniden denenir.
-                let _ = app_alt.emit(
-                    "track-relinked",
-                    serde_json::json!({
-                        "trackId": track_id_alt,
-                        "sourceId": alt.source_id,
-                        "title": alt.title,
-                    }),
-                );
-                Ok(p)
-            }
+    let cache_p = cache.clone();
+    let sid_p = sid.clone();
+    let cookies_p = cookies.clone();
+    let prepared = tauri::async_runtime::spawn_blocking(move || {
+        let ck = cookies_p.as_deref();
+        let first_err = match ytdlp::prepare_audio(&cache_p, &sid_p, ck, purpose) {
+            Ok(p) => return Ok(p),
+            Err(e) => e,
+        };
+        // Kullanıcı bu arada başka şarkıya geçtiyse boşuna arama yapma.
+        if title.trim().is_empty() || PLAY_GEN.load(Ordering::SeqCst) != my_gen {
+            return Err(first_err);
         }
+        let Some(alt) =
+            ytdlp::find_alternative(&title, &artist, input.duration_ms, &sid_p, ck)
+        else {
+            return Err(first_err);
+        };
+        let p = ytdlp::ensure_audio(&cache_p, &alt.source_id, ck, false)?;
+        // Frontend'e bildir: `tracks` satırındaki kaynak GÜNCELLENSİN,
+        // yoksa her çalışta aynı ölü video yeniden denenir.
+        let _ = app_alt.emit(
+            "track-relinked",
+            serde_json::json!({
+                "trackId": track_id_alt,
+                "sourceId": alt.source_id,
+                "title": alt.title,
+            }),
+        );
+        Ok(Prepared::File(p))
     })
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e: anyhow::Error| e.to_string())?;
+
+    let path = match prepared {
+        Prepared::File(p) => p,
+        Prepared::Stream(h) => {
+            if PLAY_GEN.load(Ordering::SeqCst) != my_gen {
+                return Ok(());
+            }
+            // ⭐ AKIŞ KURTARMA (v1.8.5): akış yarıda kesilirse şarkıyı ATLAMA —
+            // tam dosyayı indirip KALDIĞI SANİYEDEN devam et.
+            //
+            // Eksik dosyanın sonuna gelen ses motoru bunu "şarkı bitti" sanıp
+            // sıradakine geçiyordu; kullanıcının gördüğü "şarkılar 40-45.
+            // saniyede kendiliğinden atlıyor" davranışı buydu.
+            let done = h.done.clone();
+            let failed = h.failed.clone();
+            let app_w = app.clone();
+            let sid_w = sid.clone();
+            let cookies_w = cookies.clone();
+            let track_w = input.track_id.clone();
+            let dur_w = input.duration_ms;
+            let load_w = input.load_id;
+            let gain_w = input.gain;
+            let cache_w = cache.clone();
+            tauri::async_runtime::spawn(async move {
+                // Akışın bitmesini bekle (tamamlandı ya da koptu).
+                loop {
+                    if done.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    // Kullanıcı başka şarkıya geçtiyse beklemeyi SÜRDÜRMENİN
+                    // anlamı yok: kurtarma zaten aşağıda iptal edilecek. Hızlı
+                    // atlamalarda her parça için 4 Hz uyanan bir görev bırakırdı.
+                    if PLAY_GEN.load(Ordering::SeqCst) != my_gen {
+                        return;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                if !failed.load(Ordering::Relaxed) {
+                    return; // sorunsuz tamamlandı
+                }
+                // Kullanıcı bu arada başka şarkıya geçtiyse karışma.
+                if PLAY_GEN.load(Ordering::SeqCst) != my_gen {
+                    return;
+                }
+                log::info!("akış koptu, tam indirmeye geçiliyor: {sid_w}");
+                let sid2 = sid_w.clone();
+                let ck = cookies_w.clone();
+                let full = tauri::async_runtime::spawn_blocking(move || {
+                    ytdlp::ensure_audio(&cache_w, &sid2, ck.as_deref(), false)
+                })
+                .await;
+                let Ok(Ok(path)) = full else {
+                    if PLAY_GEN.load(Ordering::SeqCst) == my_gen {
+                        crate::audio::emit_error(&app_w, load_w, "akış kurtarılamadı");
+                    }
+                    return;
+                };
+                if PLAY_GEN.load(Ordering::SeqCst) != my_gen {
+                    return;
+                }
+                // Kaldığı saniyeden devam et (ses motorunun kendi sayacı).
+                let pos = app_w
+                    .try_state::<AudioHandle>()
+                    .map(|st| st.shared.position_ms.load(Ordering::Relaxed))
+                    .unwrap_or(0);
+                if let Some(st) = app_w.try_state::<AudioHandle>() {
+                    st.send(AudioCmd::Load {
+                        path,
+                        duration_ms: dur_w,
+                        track_id: track_w,
+                        load_id: load_w,
+                        gain: gain_w,
+                        start_ms: pos,
+                        fade_ms: 0,
+                        stream_failed: None,
+                        growing: None,
+                    });
+                }
+            });
+
+            audio.send(AudioCmd::Load {
+                path: h.path,
+                duration_ms: input.duration_ms,
+                track_id: input.track_id,
+                load_id: input.load_id,
+                gain: input.gain,
+                start_ms: 0,
+                fade_ms: input.fade_ms,
+                // Kopma bayrağı motora da verilir: yarım dosyanın sonu "bitti"
+                // sayılmasın (bkz. audio.rs).
+                stream_failed: Some(h.failed.clone()),
+                growing: Some(h.done),
+            });
+            return Ok(());
+        }
+    };
 
     // İndirme sürerken daha yeni bir şarkı seçildiyse bu Load'u atla.
     if PLAY_GEN.load(Ordering::SeqCst) != my_gen {
@@ -876,7 +861,7 @@ pub async fn download_audio(
     let cache = audio_cache_dir(&app).map_err(|e| e.to_string())?;
     let sid = source_id.clone();
     let path = tauri::async_runtime::spawn_blocking(move || {
-        ytdlp::ensure_audio(&cache, &sid, cookies_browser.as_deref())
+        ytdlp::ensure_audio(&cache, &sid, cookies_browser.as_deref(), true)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -906,7 +891,7 @@ pub async fn prefetch_audio(
     let _permit = dl_semaphore().acquire().await; // eşzamanlılık sınırı
     let cache = audio_cache_dir(&app).map_err(|e| e.to_string())?;
     let _ = tauri::async_runtime::spawn_blocking(move || {
-        ytdlp::ensure_audio(&cache, &source_id, cookies_browser.as_deref())
+        ytdlp::ensure_audio(&cache, &source_id, cookies_browser.as_deref(), true)
     })
     .await;
     Ok(())
@@ -1197,10 +1182,7 @@ pub async fn diagnose_download(
 /// bekleme sebebi O: ölçümde şarkı başına ~2.5 sn. Daha çok şarkının adresini
 /// önden çözmek, kullanıcı ileri atladığında beklemeyi sıfırlar.
 #[tauri::command]
-pub async fn prewarm_urls(
-    source_ids: Vec<String>,
-    cookies_browser: Option<String>,
-) -> Result<(), String> {
+pub async fn prewarm_urls(app: AppHandle, source_ids: Vec<String>) -> Result<(), String> {
     if source_ids.is_empty() {
         return Ok(());
     }
@@ -1209,8 +1191,9 @@ pub async fn prewarm_urls(
     // bloke olurdu ve kullanıcı şarkı geçtiğinde beklerdi. Isıtmanın kendi
     // sınırı var: aynı anda tek tur (üst üste yığılmasın).
     let _permit = prewarm_semaphore().acquire().await;
+    let cache = audio_cache_dir(&app).map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        ytdlp::prewarm_urls(&source_ids, cookies_browser.as_deref());
+        ytdlp::prewarm_urls(&cache, &source_ids);
     })
     .await
     .map_err(|e| e.to_string())
@@ -1474,6 +1457,7 @@ pub fn apply_pending_ytdlp(app: &AppHandle) {
             Ok(()) => {
                 let _ = std::fs::remove_dir_all(&old);
                 log::info!("bekleyen yt-dlp güncellemesi devreye alındı (klasör)");
+                paths::lift_suspensions();
             }
             Err(e) => {
                 let _ = std::fs::rename(&old, &dist);
@@ -1490,7 +1474,10 @@ pub fn apply_pending_ytdlp(app: &AppHandle) {
         let _ = std::fs::remove_file(&dest);
     }
     match std::fs::rename(&pending, &dest) {
-        Ok(()) => log::info!("bekleyen yt-dlp güncellemesi devreye alındı"),
+        Ok(()) => {
+            log::info!("bekleyen yt-dlp güncellemesi devreye alındı");
+            paths::lift_suspensions();
+        }
         Err(e) => log::warn!("bekleyen yt-dlp güncellemesi uygulanamadı: {e}"),
     }
 }
@@ -1585,6 +1572,7 @@ pub async fn update_ytdlp(app: AppHandle) -> Result<String, String> {
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())
+    .inspect(|_| paths::lift_suspensions())
 }
 
 /// ⭐ yt-dlp KLASÖR SÜRÜMÜNÜ kurar (v1.9.3).
