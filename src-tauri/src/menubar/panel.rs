@@ -37,7 +37,7 @@ use tauri::{AppHandle, Emitter, Listener};
 
 use super::hover::{Event, Phase, Zone};
 use super::layout::{
-    logo_on_screen, Placement, Rect, Shape, Spring, CLOSING, FADING, OPENING, PANEL_H, PANEL_W,
+    logo_on_screen, Placement, Rect, Shape, Spring, CLOSING, FADING, NECK_SINK, OPENING, PANEL_H, PANEL_W,
 };
 
 /// İçerik penceresinin etiketi: eski mini oynatıcıyla aynı, çünkü köprü ve
@@ -49,9 +49,11 @@ const SAMPLE_SECS: f64 = 1.0 / 30.0;
 /// gelişte boş panel görünmez.
 const PREWARM: Duration = Duration::from_secs(3);
 
-/// Camın tonu: (parlaklık, opaklık).
-const GLASS_TINT_DARK: (f64, f64) = (0.08, 0.55);
-const GLASS_TINT_LIGHT: (f64, f64) = (1.0, 0.55);
+/// Camın üstündeki perde: (parlaklık, opaklık). Koyu cam beyaz bir pencerenin
+/// üstünde orta griye çıkıyor, beyaz yazıya 2,1:1 karşıtlık kalıyordu; perdeyle
+/// 7:1. `tintColor` bu işe yaramaz: ölçüldü, zemini ters yöne itiyor.
+const VEIL_DARK: (f64, f64) = (0.05, 0.6);
+const VEIL_LIGHT: (f64, f64) = (1.0, 0.3);
 /// İçeriğe "imleç üstünde değil" demek için.
 const OUTSIDE: (i32, i32) = (-1, -1);
 
@@ -188,6 +190,8 @@ struct Surface {
     root: Retained<NSView>,
     body: Retained<NSView>,
     neck: Retained<NSView>,
+    /// Boynun perdesi; gövdeninkini `clip` taşır.
+    neck_veil: Retained<NSView>,
     clip: Retained<NSView>,
 }
 
@@ -205,6 +209,7 @@ impl Surface {
             l.setCornerCurve(unsafe { kCACornerCurveContinuous });
         }
         clip.addSubview(web);
+        let neck_veil = plain();
 
         if material == Material::Glass {
             let holder = plain();
@@ -212,6 +217,9 @@ impl Surface {
             let neck = NSGlassEffectView::new(mtm);
             let body = NSGlassEffectView::new(mtm);
             body.setContentView(Some(&clip));
+            let neck_content = plain();
+            neck_content.addSubview(&neck_veil);
+            neck.setContentView(Some(&neck_content));
             holder.addSubview(&neck);
             holder.addSubview(&body);
             // Kapsayıcı, birbirine yakın camları tek damla gibi kaynaştırır:
@@ -225,6 +233,7 @@ impl Surface {
                 root: root.into_super(),
                 body: body.into_super(),
                 neck: neck.into_super(),
+                neck_veil,
                 clip,
             };
         }
@@ -258,6 +267,7 @@ impl Surface {
             root,
             body,
             neck,
+            neck_veil,
             clip,
         }
     }
@@ -273,6 +283,13 @@ impl Surface {
         if let Some(l) = self.clip.layer() {
             l.setCornerRadius(s.radius);
         }
+        // Yalnız gövdenin üstünde kalan pay: üst üste binse koyu bir şerit olurdu.
+        self.neck_veil.setFrame(ns(Rect::new(
+            0.0,
+            NECK_SINK,
+            s.neck.w,
+            s.neck.h - NECK_SINK,
+        )));
         // İçerik ölçeklenmez, üstten ortalı durur: cam onu açığa çıkarır.
         web.setFrame(ns(Rect::new(
             (s.body.w - PANEL_W) / 2.0,
@@ -291,27 +308,18 @@ impl Surface {
         }
     }
 
-    /// Düz zeminin rengi temayla değişir; bulanık malzeme bunu kendi yapar.
-    /// Cam arkasındakini fazla geçirir: açık temada siyah bir pencerenin
-    /// üstünde griye, koyu temada beyazın üstünde soluk bir tona kayar.
-    /// Hafif bir ton yazıyı her zeminde okunur tutar.
+    /// Düz zeminin ve cam perdesinin rengi temayla değişir; bulanık malzeme
+    /// bunu kendi yapar.
     fn paint(&self, dark: bool) {
-        if self.material == Material::Glass {
-            let (v, a) = if dark { GLASS_TINT_DARK } else { GLASS_TINT_LIGHT };
-            let tint = NSColor::colorWithSRGBRed_green_blue_alpha(v, v, v, a);
-            for view in [&self.neck, &self.body] {
-                if let Some(glass) = view.downcast_ref::<NSGlassEffectView>() {
-                    glass.setTintColor(Some(&tint));
-                }
-            }
-            return;
-        }
-        if self.material != Material::Solid {
-            return;
-        }
-        let v = if dark { 0.13 } else { 0.97 };
-        let color = NSColor::colorWithSRGBRed_green_blue_alpha(v, v, v, 1.0).CGColor();
-        for view in [&self.neck, &self.body] {
+        let (views, (v, a)) = match (self.material, dark) {
+            (Material::Vibrancy, _) => return,
+            (Material::Glass, true) => ([&self.neck_veil, &self.clip], VEIL_DARK),
+            (Material::Glass, false) => ([&self.neck_veil, &self.clip], VEIL_LIGHT),
+            (Material::Solid, true) => ([&self.neck, &self.body], (0.13, 1.0)),
+            (Material::Solid, false) => ([&self.neck, &self.body], (0.97, 1.0)),
+        };
+        let color = NSColor::colorWithSRGBRed_green_blue_alpha(v, v, v, a).CGColor();
+        for view in views {
             if let Some(l) = view.layer() {
                 l.setBackgroundColor(Some(&color));
             }

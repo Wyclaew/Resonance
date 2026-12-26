@@ -42,6 +42,8 @@ pub const PANEL_H: f64 = 186.0;
 pub const RADIUS: f64 = 24.0;
 /// Menü çubuğunun altı ile gövdenin üstü arasındaki boşluk (boyun buradan geçer).
 pub const GAP: f64 = 7.0;
+/// Boynun gövdenin içine giren payı: iki cam ek yeri göstermeden kaynaşır.
+pub const NECK_SINK: f64 = 8.0;
 /// Pencerenin gövdeden taşan payı: gölge ve yayın hafif taşması kesilmesin.
 pub const MARGIN: f64 = 28.0;
 /// Gövde ekranın yan kenarına bundan fazla yaklaşmaz.
@@ -151,7 +153,7 @@ impl Placement {
         Shape {
             body,
             radius: RADIUS.min(h / 2.0).min(w / 2.0),
-            neck: Rect::new(cx - NECK_W / 2.0, b.top() - 8.0, NECK_W, GAP + 8.0),
+            neck: Rect::new(cx - NECK_W / 2.0, b.top() - NECK_SINK, NECK_W, GAP + NECK_SINK),
             alpha: (p / 0.18).clamp(0.0, 1.0),
             content: smoothstep((p - 0.35) / 0.5),
         }
