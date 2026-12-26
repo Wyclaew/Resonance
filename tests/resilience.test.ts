@@ -27,6 +27,7 @@ import {
   syncNow,
 } from "../src/lib/sync/engine";
 import { listRemoteQueues, publishDeviceQueue, shouldOfferQueue } from "../src/lib/deviceQueue";
+import { setPlaylistStyle } from "../src/lib/playlistProfile";
 import type { Track } from "../src/types";
 
 console.error = () => {};
@@ -282,4 +283,12 @@ test("diğer cihazın kuyruğu canlı konumla gelir ve dinleme başına bir kez 
   assert.equal(shouldOfferQueue((await listRemoteQueues())[0]), false);
   put(t0 + 50 * MIN); // uzun aradan sonra yeniden
   assert.equal(shouldOfferQueue((await listRemoteQueues())[0]), true);
+});
+
+test("liste tarzı, listeyi saati ileri bir cihaz yazmış olsa da kaybolmaz", async () => {
+  const p = await createPlaylist("Tarz");
+  const ahead = Date.now() + 3_600_000;
+  run("UPDATE playlists SET updated_at = ? WHERE id = ?", ahead, p.id);
+  await setPlaylistStyle(p.id, { filters: ["calm"], styles: [], isolate: true });
+  assert.ok(rows("SELECT updated_at FROM playlists WHERE id = ?", p.id)[0].updated_at > ahead);
 });

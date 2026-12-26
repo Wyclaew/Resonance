@@ -68,7 +68,7 @@ export async function auditRelinks(force = false): Promise<number> {
 
       const original = r.id.slice("youtube:".length);
       await db.execute(
-        `UPDATE tracks SET source_id = $1, updated_at = $2 WHERE id = $3`,
+        `UPDATE tracks SET source_id = $1, updated_at = MAX($2, updated_at + 1) WHERE id = $3`,
         [original, Date.now(), r.id]
       );
       reverted++;

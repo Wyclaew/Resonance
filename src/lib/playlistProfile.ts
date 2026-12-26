@@ -59,7 +59,7 @@ export async function setPlaylistStyle(
   styles.set(id, style);
   const db = await getDb();
   await db.execute(
-    `UPDATE playlists SET style_json = $1, updated_at = $2 WHERE id = $3`,
+    `UPDATE playlists SET style_json = $1, updated_at = MAX($2, updated_at + 1) WHERE id = $3`,
     [JSON.stringify(style), Date.now(), id]
   );
   notifyLocalChange();
