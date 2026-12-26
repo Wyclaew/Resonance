@@ -3970,7 +3970,7 @@ dependencies = [
 
 [[package]]
 name = "resonance"
-version = "1.9.10"
+version = "1.10.0"
 dependencies = [
  "anyhow",
  "log",
