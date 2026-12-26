@@ -11,6 +11,7 @@ import { recommendFor } from "../src/lib/playlistRadio";
 import { blockInPlaylist, LIST_PRIOR_PREFIX, snoozeSong } from "../src/lib/recBlocks";
 import { buildSignals, getRecommendations, SourcesUnreachable } from "../src/lib/recommender";
 import { setSetting } from "../src/lib/settings";
+import { listArtistNames } from "../src/lib/artistNames";
 import { loadMood, moodMultiplier, topStyles } from "../src/lib/mood";
 import { passesStyle } from "../src/lib/styleGate";
 import { energyBounds, energyOf, playWeight, type PlayRow } from "../src/lib/tasteCore";
@@ -295,4 +296,12 @@ test("kanal ile başlıktaki sanatçı aynı kanıtı paylaşır", async () => {
   const s = await buildSignals(30);
   assert.ok(s.evidence.get("candeniz")!.plays > 0);
   assert.ok(s.artistAffinity.get("Can Deniz")! > 0);
+});
+
+test("listenin öğrendiği sanatçı ekranda okunur adıyla görünür", async () => {
+  addList("p8", null, [track(1, "Işık Tonu"), { ...track(2, "Büyük Plak"), title: "Can Deniz - Gece" }]);
+  await setSetting(`${LIST_PRIOR_PREFIX}p8`, JSON.stringify({ at: Date.now(), artists: { "Yalnız Telefonda": 4 } }));
+  const names = await listArtistNames("p8");
+  const shown = [...(await buildPlaylistTaste("p8")).artists.keys()].map((id) => names.get(id));
+  assert.deepEqual(shown.sort(), ["Can Deniz", "Işık Tonu", "Yalnız Telefonda"]);
 });

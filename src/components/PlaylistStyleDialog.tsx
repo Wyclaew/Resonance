@@ -9,6 +9,7 @@ import {
   setPlaylistStyle,
   type PlaylistStyle,
 } from "../lib/playlistProfile";
+import { listArtistNames } from "../lib/artistNames";
 import Toggle from "./Toggle";
 
 /** Paylaşılan filtre listesinde olmayan sık türler (mobille aynı öneriler). */
@@ -43,13 +44,14 @@ export default function PlaylistStyleDialog({ playlistId, playlistName, onClose 
 
   useEffect(() => {
     let cancelled = false;
-    buildPlaylistTaste(playlistId)
-      .then((taste) => {
+    Promise.all([buildPlaylistTaste(playlistId), listArtistNames(playlistId)])
+      .then(([taste, names]) => {
         if (cancelled) return;
         setLearned(
           [...taste.artists.entries()]
             .filter(([, v]) => Math.abs(v) >= 1)
             .sort((a, b) => b[1] - a[1])
+            .map(([id, v]): [string, number] => [names.get(id) ?? id, v])
         );
       })
       .catch((e) => console.error("[resonance] liste profili okunamadı:", e));
