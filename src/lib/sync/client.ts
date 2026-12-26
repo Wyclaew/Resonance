@@ -54,6 +54,23 @@ export function onAuthEvent(fn: AuthListener): () => void {
   return () => authListeners.delete(fn);
 }
 
+/**
+ * Bu cihazda kayıtlı oturumun e-postası (ağ gerektirmez). Çevrimdışıyken jetonu
+ * dolmuş istemci `session: null` döndürür ama oturum SİLİNMEZ; yalnız ona bakan
+ * ekran "giriş yapılmadı" deyip giriş formu gösteriyordu. Gerçek çıkışta
+ * supabase-js kaydı siler ve burası da null döner.
+ */
+export function savedEmail(): string | null {
+  try {
+    // supabase-js'in varsayılan anahtarı.
+    const ref = new URL(syncUrl()).hostname.split(".")[0];
+    const raw = localStorage.getItem(`sb-${ref}-auth-token`);
+    return (JSON.parse(raw ?? "null") as { user?: { email?: string } } | null)?.user?.email ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Giriş yapılmış kullanıcının id'si (yoksa null). */
 export async function getUserId(): Promise<string | null> {
   const sb = getSupabase();

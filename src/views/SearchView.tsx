@@ -9,6 +9,7 @@ import { useSettingsStore } from "../store/useSettingsStore";
 import { isLikelySong } from "../lib/recommender";
 import { isTauri } from "../lib/db";
 import { useT } from "../lib/i18n";
+import { useOnline } from "../lib/net";
 import { searchLibrary, playlistsHint, type LibraryHit } from "../lib/librarySearch";
 
 const DEBOUNCE_MS = 150;
@@ -64,6 +65,7 @@ function saveHistory(h: string[]) {
 
 export default function SearchView() {
   const t = useT();
+  const online = useOnline();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Track[]>([]);
   const [loading, setLoading] = useState(false);
@@ -180,10 +182,18 @@ export default function SearchView() {
       setLoading(false);
       return;
     }
+    // Ağ yokken sorma: yt-dlp ~17 sn deneyip "sonuç yok" diyordu. Ağ dönünce
+    // bu efekt yeniden çalışır ve yazılı sorgu kendiliğinden aranır.
+    if (!online) {
+      reqId.current++;
+      setError(null);
+      setLoading(false);
+      return;
+    }
     const handle = setTimeout(() => runSearch(q), DEBOUNCE_MS);
     return () => clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, mode]);
+  }, [query, mode, online]);
 
   // Kütüphane araması: debounce YOK (bellek içi), yalnız şarkı kipinde.
   useEffect(() => {
@@ -229,7 +239,7 @@ export default function SearchView() {
 
   const showHistory = historyOpen && query.trim().length === 0 && history.length > 0;
   const idle =
-    !error && !searched && !loading && results.length === 0 && libHits.length === 0;
+    !error && !searched && !loading && (online || !query.trim()) && results.length === 0 && libHits.length === 0;
 
   const playLibraryHit = (h: LibraryHit) => {
     playNow(
@@ -388,6 +398,10 @@ export default function SearchView() {
           </div>
         )}
 
+        {!online && query.trim().length >= MIN_CHARS && (
+          <p className="px-2 pb-2 text-sm text-faint">{t("common.offline")}</p>
+        )}
+
         {/* Boşken yazı yok; yalnız sakin bir dalga (styles/ui.css). */}
         {idle && (
           <div aria-hidden className="grid h-full place-items-center pb-16">
@@ -418,6 +432,7 @@ export default function SearchView() {
         )}
 
         {!error &&
+          online &&
           searched &&
           results.length === 0 &&
           lyricHits.length === 0 &&

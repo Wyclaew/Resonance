@@ -23,6 +23,7 @@ import { isSyncConfigured, setOwnProject, usingOwnProject } from "../lib/sync/co
 import {
   completePasswordReset,
   getSupabase,
+  savedEmail,
   resetSupabase,
   resetPassword,
   signIn,
@@ -78,7 +79,7 @@ export default function SyncSettings() {
   const [newPass, setNewPass] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userEmail, setUserEmail] = useState<string | null>(savedEmail);
   const [needsFirstSync, setNeedsFirstSync] = useState(false);
   const [confirmPull, setConfirmPull] = useState(false);
   const [sync, setSync] = useState<SyncState | null>(null);
@@ -152,10 +153,10 @@ export default function SyncSettings() {
       if (mail) setNeedsFirstSync(!(await hasSyncedBefore()));
     };
     void sb.auth.getSession().then(({ data }) =>
-      apply(data.session?.user.email ?? null)
+      apply(data.session?.user.email ?? savedEmail())
     );
     const { data: sub } = sb.auth.onAuthStateChange((_e, session) =>
-      void apply(session?.user.email ?? null)
+      void apply(session?.user.email ?? savedEmail())
     );
     return () => {
       alive = false;

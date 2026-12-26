@@ -16,11 +16,12 @@ import {
   Brain,
 } from "lucide-react";
 import { useT, type Lang } from "../lib/i18n";
+import { useOnline } from "../lib/net";
 import type { Theme } from "../store/useSettingsStore";
 import { useAppStore } from "../store/useAppStore";
 import { useSettingsStore } from "../store/useSettingsStore";
 import { isSyncConfigured } from "../lib/sync/config";
-import { getSupabase, signOut } from "../lib/sync/client";
+import { getSupabase, savedEmail, signOut } from "../lib/sync/client";
 import { stopSync, subscribeSync, type SyncState } from "../lib/sync/engine";
 
 // Profil — SIDEBAR'IN ALTINDA, Ayarlar'ın hemen üstünde.
@@ -41,7 +42,8 @@ export default function ProfileMenu({ collapsed }: { collapsed: boolean }) {
   const language = useSettingsStore((s) => s.language);
   const update = useSettingsStore((s) => s.update);
   const [open, setOpen] = useState(false);
-  const [email, setEmail] = useState<string | null>(null);
+  const [email, setEmail] = useState<string | null>(savedEmail);
+  const online = useOnline();
   const [sync, setSync] = useState<SyncState | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -53,9 +55,9 @@ export default function ProfileMenu({ collapsed }: { collapsed: boolean }) {
     if (!sb) return;
     void sb.auth
       .getSession()
-      .then(({ data }) => setEmail(data.session?.user.email ?? null));
+      .then(({ data }) => setEmail(data.session?.user.email ?? savedEmail()));
     const { data: sub } = sb.auth.onAuthStateChange((_e, session) =>
-      setEmail(session?.user.email ?? null)
+      setEmail(session?.user.email ?? savedEmail())
     );
     return () => sub.subscription.unsubscribe();
   }, []);
@@ -79,6 +81,8 @@ export default function ProfileMenu({ collapsed }: { collapsed: boolean }) {
     ? t("profile.syncOff")
     : !email
     ? t("profile.notSignedIn")
+    : !online
+    ? t("common.offline")
     : sync?.status === "syncing"
     ? t("sync.statusSyncing")
     : sync?.status === "error"

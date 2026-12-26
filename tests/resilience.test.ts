@@ -11,6 +11,7 @@ import {
   addTrackToPlaylist,
   createPlaylist,
   ensureTrack,
+  getPlaylistTracks,
   removeTrackFromPlaylist,
   renamePlaylist,
   reorderPlaylist,
@@ -25,6 +26,7 @@ import {
   stopSync,
   syncNow,
 } from "../src/lib/sync/engine";
+import { listRemoteQueues, publishDeviceQueue, shouldOfferQueue } from "../src/lib/deviceQueue";
 import type { Track } from "../src/types";
 
 console.error = () => {};
@@ -237,4 +239,47 @@ test("uzaktan gelen değişiklik, dinleyiciye yalnız değişen tabloları söyl
   await syncNow("pull");
   off();
   assert.deepEqual(seen, ["now_playing"]);
+});
+
+test("listedeki 'eklenme' tarihi parçanın değil üyeliğindir", async () => {
+  await ensureTrack({ ...track(1), addedAt: 5 });
+  const p = await createPlaylist("L");
+  await addTrackToPlaylist(p.id, track(1));
+  assert.ok((await getPlaylistTracks(p.id))[0].addedAt! > 5);
+});
+
+test("değişmeyen kuyruk yeniden yazılmaz, sıradaki yer değişince yazılır", async () => {
+  const queue = [1, 2].map((n) => ({ ...track(n), uid: `u${n}` }));
+  const write = (index: number, pos: number) =>
+    publishDeviceQueue("normal", queue, index, pos, null, [], []);
+  const stamp = () => rows("SELECT updated_at u, queue_index i FROM device_queue")[0];
+  await write(0, 0);
+  run("UPDATE device_queue SET updated_at = 1");
+  await write(0, 60_000);
+  assert.equal(stamp().u, 1);
+  await write(1, 0);
+  assert.equal(stamp().i, 1);
+  assert.ok(stamp().u > 1);
+});
+
+test("diğer cihazın kuyruğu canlı konumla gelir ve dinleme başına bir kez sorulur", async () => {
+  const t0 = Date.now() - 60 * MIN;
+  const put = (at: number) =>
+    run(
+      `INSERT INTO now_playing (device_id, device_name, track_id, position_ms, playing, updated_at, deleted)
+       VALUES ('d2', 'Android', 'youtube:v1', 90000, 1, ?, 0)
+       ON CONFLICT(device_id) DO UPDATE SET updated_at = excluded.updated_at`, at
+    );
+  run(
+    `INSERT INTO device_queue (device_id, device_name, mode, queue_json, queue_index, position_ms, updated_at, deleted)
+     VALUES ('d2', 'Android', 'normal', ?, 0, 0, ?, 0)`, JSON.stringify([track(1)]), t0
+  );
+  put(t0 + 1);
+  const [first] = await listRemoteQueues();
+  assert.equal(first.positionMs, 90_000);
+  assert.equal(shouldOfferQueue(first), true);
+  put(t0 + MIN); // çalmaya devam ediyor
+  assert.equal(shouldOfferQueue((await listRemoteQueues())[0]), false);
+  put(t0 + 50 * MIN); // uzun aradan sonra yeniden
+  assert.equal(shouldOfferQueue((await listRemoteQueues())[0]), true);
 });
