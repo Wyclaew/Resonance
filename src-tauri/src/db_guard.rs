@@ -308,7 +308,9 @@ mod tests {
     }
     async fn ids(path: &Path) -> Vec<String> {
         let mut c = open(path).await.unwrap();
-        sqlx::query_scalar("SELECT id FROM tracks ORDER BY id").fetch_all(&mut c).await.unwrap()
+        let ids = sqlx::query_scalar("SELECT id FROM tracks ORDER BY id").fetch_all(&mut c).await.unwrap();
+        c.close().await.unwrap();
+        ids
     }
     fn block<F: std::future::Future>(f: F) -> F::Output {
         tauri::async_runtime::block_on(f)
@@ -337,10 +339,19 @@ mod tests {
             let b = backup(&d.0).await.unwrap();
             add(&mut live, "new").await;
             stage_restore(&d.0, &b).await.unwrap();
-            // Uygulama kapanmış gibi: WAL dosyası diskte kalsın diye bağlantı
-            // düzgün kapatılmaz.
-            std::mem::forget(live);
-            assert!(sidecar(&db_file(&d.0), "-wal").exists());
+            // A crashed process leaves the database and WAL on disk but the
+            // OS releases every file handle. Recreate that exact on-disk
+            // state after closing the connection; leaking a live SQLite
+            // handle does not simulate a crash on Windows.
+            let db = db_file(&d.0);
+            let wal = sidecar(&db, "-wal");
+            let stale_db = std::fs::read(&db).unwrap();
+            let stale_wal = std::fs::read(&wal).unwrap();
+            assert!(!stale_wal.is_empty());
+            live.close().await.unwrap();
+            std::fs::write(&db, &stale_db).unwrap();
+            std::fs::write(&wal, &stale_wal).unwrap();
+            assert!(wal.exists());
 
             assert!(apply_pending_restore(&d.0).await.unwrap());
             assert_eq!(ids(&db_file(&d.0)).await, ["old"]);
