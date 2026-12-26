@@ -15,6 +15,7 @@ import { MAX_QUICK_SKIPS, nextStep, retryDelay } from "../lib/advance";
 import { setArtistPref, PREF_MORE } from "../lib/prefs";
 import { useSettingsStore } from "./useSettingsStore";
 import { volumeCap } from "../lib/volume";
+import { isOffline } from "../lib/net";
 import { useToastStore } from "./useToastStore";
 import { useAppStore } from "./useAppStore";
 import { t } from "../lib/i18n";
@@ -124,6 +125,14 @@ async function loadAndPlay(item: QueueItem, startMs: number, token: number) {
     usePlayerStore.setState({ status: "paused" });
     return;
   }
+  // Ağ yok ve parça diskte değil: indirme yolu 45 sn boyunca boşuna denerdi.
+  // Eldeki dosyaya hemen geç. (Beklerken yapılan sonraki denemeler gerçek
+  // yükleme yolundan gider: ağ bilgisi yanlışsa çalma kilitlenmesin.)
+  if (retryAttempt === 0 && isOffline() && !(await isOnDisk(item))) {
+    if (token === currentLoadToken) await recover();
+    return;
+  }
+  if (token !== currentLoadToken) return;
   loadingSince = Date.now();
   loadPending = true;
   clearTimeout(loadWatchdog);
@@ -204,8 +213,7 @@ function handleFailure(token: number, message: string): void {
     usePlayerStore.setState({ status: "paused" });
     return;
   }
-  const online = typeof navigator === "undefined" || navigator.onLine !== false;
-  if (online && failStreak <= MAX_QUICK_SKIPS) {
+  if (!isOffline() && failStreak <= MAX_QUICK_SKIPS) {
     useToastStore
       .getState()
       .show(
@@ -226,7 +234,13 @@ async function recover(): Promise<void> {
   usePlayerStore.setState({ status: "loading" });
   // Diskteki dosyalar da art arda çalınamıyorsa (ör. ses çıkışı yok) hızlı
   // döngüye girme; sıra zamanlayıcıda.
-  if (failStreak <= MAX_QUICK_SKIPS * 2 && (await playFromDisk(token))) return;
+  if (failStreak <= MAX_QUICK_SKIPS * 2 && (await playFromDisk(token))) {
+    if (isOffline() && !offlineTold) {
+      offlineTold = true;
+      useToastStore.getState().show(t("player.offlineSkip"), "info");
+    }
+    return;
+  }
   if (token !== currentLoadToken || !wantPlaying) return;
   if (retryAttempt === 0) {
     useToastStore
@@ -252,18 +266,21 @@ function retryNow(): void {
 }
 
 const DISK_SCAN_LIMIT = 60;
+/** "Çevrimdışısın" bilgisi kesinti başına bir kez söylenir. */
+let offlineTold = false;
+
+function isOnDisk(i: QueueItem): Promise<boolean> {
+  if (i.source === "local") return Promise.resolve(true);
+  return invoke<boolean>("is_cached", { sourceId: i.sourceId }).catch(() => false);
+}
 
 /** Diskte hazır bir parça bulup çalar: önce kuyruk, sonra indirilenler. */
 async function playFromDisk(token: number): Promise<boolean> {
   if (!isTauri()) return false;
   const { queue, queueIndex } = usePlayerStore.getState();
-  const cached = (i: QueueItem): Promise<boolean> =>
-    i.source === "local"
-      ? Promise.resolve(true)
-      : invoke<boolean>("is_cached", { sourceId: i.sourceId }).catch(() => false);
   const order = [...queue.slice(queueIndex + 1), ...queue.slice(0, Math.max(0, queueIndex))];
   for (const item of order.slice(0, DISK_SCAN_LIMIT)) {
-    if (!(await cached(item))) continue;
+    if (!(await isOnDisk(item))) continue;
     if (token !== currentLoadToken || !wantPlaying) return true;
     const at = usePlayerStore.getState().queue.findIndex((q) => q.uid === item.uid);
     if (at < 0) continue;
@@ -378,7 +395,10 @@ async function feedAndPlay(): Promise<void> {
     return true;
   };
 
+  // Ağ yokken öneri gelmez; beklemeden eldekine geç.
+  if (isOffline() && (await playFromDisk(token))) return;
   for (const relaxed of [false, true]) {
+    if (!mine()) return;
     await feedQueue(relaxed);
     if (!mine()) return;
     if (playNextIfAny()) return;
@@ -386,7 +406,7 @@ async function feedAndPlay(): Promise<void> {
   // Öneri yok (ağ, kapalı öneri, dar tarz): listenin başına dön.
   const { queue } = usePlayerStore.getState();
   const ownTracks = queue.filter((q) => !q.isRecommendation).length;
-  if (navigator.onLine !== false && ownTracks > 1) {
+  if (!isOffline() && ownTracks > 1) {
     useToastStore.getState().show(t("rec.exhausted"), "info");
     startQueueIndex(0);
     return;
@@ -644,11 +664,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         .show(t("common.recsOff"), "info");
       return;
     }
+    // Prewarm hazırsa anında kullan; değilse taze çek.
+    let recs = takePrewarm();
+    if (!recs && isOffline()) {
+      useToastStore.getState().show(t("common.offline"), "info");
+      return;
+    }
     const before = get().status;
     set({ discovering: true, status: "loading" });
     try {
-      // Prewarm hazırsa anında kullan; değilse taze çek.
-      let recs = takePrewarm();
       if (!recs) {
         recs = await getRecommendations({
           playlistId: DISCOVERY_ID,
@@ -811,6 +835,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   rerollDiscovery: async () => {
     if (get().discovering) return; // arka arkaya basışları yut
+    if (isOffline()) {
+      useToastStore.getState().show(t("common.offline"), "info");
+      return;
+    }
     const s = useSettingsStore.getState();
     set({ discovering: true });
     try {
@@ -1371,7 +1399,10 @@ export async function initPlayer() {
   );
 
   // Ağ geri geldi → beklemeyi bitir, hemen dene.
-  window.addEventListener("online", retryNow);
+  window.addEventListener("online", () => {
+    offlineTold = false;
+    retryNow();
+  });
 
   // Eşitleme ayarı çalarken değişirse çalan parçaya da uygulansın.
   let normalize = useSettingsStore.getState().normalizeVolume;

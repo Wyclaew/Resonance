@@ -1,6 +1,7 @@
 mod audio;
 mod browser_login;
 mod commands;
+mod covers;
 mod db_guard;
 mod durable;
 mod eq;
@@ -502,6 +503,8 @@ pub fn run() {
             commands::youtube_oembed,
             commands::log_from_js,
             net_fetch::net_fetch,
+            covers::cache_covers,
+            covers::cover_bytes,
             commands::play_track,
             commands::download_audio,
             commands::prefetch_audio,

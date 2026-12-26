@@ -231,7 +231,10 @@ export default function PlaylistView({ playlistId }: { playlistId: string | null
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => void load(true), 300);
     };
-    const off = onRemoteApplied(reload);
+    const off = onRemoteApplied((tables) => {
+      const shown = ["playlists", "playlist_tracks", "tracks", "votes", "settings"];
+      if (shown.some((n) => tables.has(n))) reload();
+    });
     window.addEventListener(KARMA_EVENT, reload);
     window.addEventListener(LIBRARY_CHANGED_EVENT, reload);
     return () => {

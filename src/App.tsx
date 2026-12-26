@@ -16,6 +16,7 @@ import { onPlaceholders, onRemoteApplied, startSync, stopSync } from "./lib/sync
 import { loadPlaylistStyles } from "./lib/playlistProfile";
 import { LIBRARY_CHANGED_EVENT, repairPlaceholderTracks } from "./lib/placeholderRepair";
 import { maybeWeeklyCloudBackup } from "./lib/cloudBackup";
+import { cacheCovers } from "./lib/covers";
 import { startRemoteControl } from "./lib/remote";
 import { ensureDiscoverWeek } from "./lib/discoverWeek";
 // ⭐ Seyrek kullanılan görünümler tembel yüklenir (aşağıda, view importlarının yanında).
@@ -23,7 +24,7 @@ import UpdateDialog, { type UpdateInfo } from "./components/UpdateDialog";
 import { loadSettings, setSetting } from "./lib/settings";
 import { auditRelinks } from "./lib/relinkAudit";
 import { onAuthEvent, wasSignOutIntentional } from "./lib/sync/client";
-import { latestRemoteQueue, localQueueUpdatedAt } from "./lib/deviceQueue";
+import { latestRemoteQueue, localQueueUpdatedAt, shouldOfferQueue } from "./lib/deviceQueue";
 import { t } from "./lib/i18n";
 import { useToastStore } from "./store/useToastStore";
 import { autoDownloadTopTracks, pruneAudioCache } from "./lib/library";
@@ -125,8 +126,6 @@ function CurrentView() {
 //
 // Diğer iki açık yol duruyor: Şu An'daki "kaldığın yer" kartı ve Keşfet'teki
 // "Başka cihaz" seçici.
-const OFFER_KEY = "resonance.lastOfferedRemoteQueue";
-
 async function offerRemoteQueue(): Promise<void> {
   const st = usePlayerStore.getState();
   if (st.status === "playing" || st.status === "loading") return;
@@ -136,13 +135,7 @@ async function offerRemoteQueue(): Promise<void> {
     localQueueUpdatedAt(),
   ]);
   if (!remote || remote.updatedAt <= localAt) return;
-  // Aynı kuyruk için bir kez sor, her açılışta dırdır etme.
-  try {
-    if (localStorage.getItem(OFFER_KEY) === String(remote.updatedAt)) return;
-    localStorage.setItem(OFFER_KEY, String(remote.updatedAt));
-  } catch {
-    /* localStorage yoksa yine de sor */
-  }
+  if (!shouldOfferQueue(remote)) return;
 
   useToastStore.getState().show(
     t("sync.remoteQueueOffer", { device: remote.deviceName }),
@@ -293,6 +286,13 @@ function MainApp() {
   useEffect(() => {
     if (settingsReady) pushEq(parseEq(eqJson));
   }, [eqJson, settingsReady]);
+  // Ses kalitesi indirme motorunda durur. Ayar senkronlandığı için başka
+  // cihazdan da değişebilir; yalnız açılışta bildirmek yetmiyordu.
+  const audioQuality = useSettingsStore((s) => s.audioQuality);
+  useEffect(() => {
+    if (!settingsReady || !isTauri()) return;
+    invoke("set_audio_quality", { quality: audioQuality }).catch(() => {});
+  }, [audioQuality, settingsReady]);
   const theme = useSettingsStore((s) => s.theme);
   const look = useSettingsStore((s) => parseLook(s.look));
   const powerSave = useSettingsStore((s) => s.powerSave);
@@ -416,8 +416,6 @@ function MainApp() {
             // kullanıcının seçtiği (daha küçük) sınır hiç uygulanmaz.
             // İndirilenler korunur; yalnız geçici dosyalar en eskiden silinir.
             void pruneAudioCache();
-            // Ses kalitesi tercihini indirme motoruna bildir (Rust global).
-            invoke("set_audio_quality", { quality: s.audioQuality }).catch(() => {});
             // Çevrimdışı hazırlık: en çok dinlenenleri arka planda indir.
             // Budamadan SONRA çağrılır — önce yer açılsın, sonra doldurulsun.
             void autoDownloadTopTracks((tr) =>
@@ -450,7 +448,10 @@ function MainApp() {
           // ⭐ Çıkış yapıp yeniden girince senkron BAŞLAMIYORDU (yalnız
           // açılışta başlıyordu). Olayın içinden supabase çağrısı kilitlenir
           // (kendi belgesi) → bir sonraki döngüye bırakılır.
-          if (event === "SIGNED_IN") {
+          // TOKEN_REFRESHED: çevrimdışı açılışta jetonun süresi dolmuşsa oturum
+          // ancak ağ dönünce gelir; yalnız SIGNED_IN beklenince senkron o
+          // oturum boyunca kapalı kalıyordu.
+          if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
             setTimeout(() => {
               void startSync();
               void startRemoteControl();
@@ -665,6 +666,10 @@ function MainApp() {
         })
         .catch(() => {});
       void maybeWeeklyCloudBackup();
+      // Eskiden inenlerin kapağı da tamamlansın, silinenlerinki gitsin.
+      // Liste okunamadıysa boş liste "hepsini sil" sayılmasın.
+      const { ready, downloads } = useLibraryStore.getState();
+      if (ready) void cacheCovers(downloads, true);
       void auditRelinks().then((n) => {
         if (n > 0) void useLibraryStore.getState().refresh();
       });
@@ -678,12 +683,16 @@ function MainApp() {
 
   useEffect(
     () =>
-      onRemoteApplied(() => {
-        void useLibraryStore.getState().refresh();
-        void usePlaylistStore.getState().refresh();
-        void loadPlaylistStyles(); // başka cihazda atanan liste tarzı
-        void useSettingsStore.getState().load(); // senkronlanan ayarlar (tema/dil/avatar…)
-        void offerRemoteQueue();
+      onRemoteApplied((tables) => {
+        const has = (...names: string[]) => names.some((n) => tables.has(n));
+        if (has("tracks")) void useLibraryStore.getState().refresh();
+        if (has("playlists", "playlist_tracks")) {
+          void usePlaylistStore.getState().refresh();
+          void loadPlaylistStyles(); // başka cihazda atanan liste tarzı
+        }
+        // senkronlanan ayarlar (tema/dil/avatar…)
+        if (has("settings")) void useSettingsStore.getState().load();
+        if (has("device_queue")) void offerRemoteQueue();
       }),
     []
   );

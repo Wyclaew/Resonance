@@ -210,6 +210,29 @@ test("ağ yokken diskteki parça çalınır", async () => {
   assert.equal(st().current!.id, "youtube:v3");
 });
 
+test("ağ yokken diskte olmayan parça için indirme hiç denenmez, eldekine hemen geçilir", async () => {
+  net.onLine = false;
+  handlers.play_track = () => new Promise(() => {}); // indirme yolu 45 sn cevap vermez
+  handlers.is_cached = (a) => a.sourceId === "v3";
+  st().playNow(track(1), [track(1), track(2), track(3)]);
+  await wait(1000);
+  assert.equal(st().current!.id, "youtube:v3");
+  assert.deepEqual(calls.filter((c) => c.cmd === "play_track").map((c) => c.args.input.sourceId), ["v3"]);
+});
+
+test("ağ yokken yeni Keşfet partisi kurmaya çalışmaz, çalanı bozmaz", async () => {
+  st().playNow(track(1), [track(1)]);
+  await wait(300);
+  tick(500);
+  net.onLine = false;
+  calls.length = 0;
+  await st().rerollDiscovery();
+  await st().startDiscovery({ force: true });
+  assert.equal(countCalls("music_radio"), 0);
+  assert.equal(st().status, "playing");
+  assert.equal(st().current!.id, "youtube:v1");
+});
+
 test("ağ beklenirken kullanıcı durdurursa ağ dönünce başlamaz", async () => {
   net.onLine = false;
   handlers.play_track = () => {

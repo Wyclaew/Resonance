@@ -85,6 +85,19 @@ hiç yoktu" gibi görünür ve silinen satır geri gelir.
 **Sonuç: HER OKUMA `deleted = 0` filtrelemek ZORUNDA.** (`playlists.ts`,
 `recommender.ts`, dışa aktarma — hepsi filtreliyor.)
 
+### ⭐ Silme, düzenlemeye yenilmez (`playlist_tracks`)
+
+Satırın tamamı tek `updated_at` taşır. Şarkı bir cihazda silindikten sonra başka
+bir cihazda yalnız sırası değişse, düz LWW onu geri getirirdi. Kural: canlı satır
+silmeyi ancak `added_at` değeri silmeden yeniyse (gerçek yeniden ekleme) yener.
+Yeniden ekleyen her yol `added_at`i ileri taşımak zorundadır (`keepRemoval`, engine.ts).
+
+### ⭐ Damga geri gitmez
+
+Var olan satırı değiştiren sorgu `updated_at = MAX(şimdi, updated_at + 1)` yazar.
+Satırı saati ileri bir cihaz yazdıysa düz `şimdi` ondan eski kalır; sunucu
+değişikliği yok sayar ve sonraki pull geri alır.
+
 ### ⭐ `uid` — olay günlükleri için cihazdan bağımsız kimlik
 
 `votes` / `play_history` / `recommendation_history` `AUTOINCREMENT id` kullanır →

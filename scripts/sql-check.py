@@ -31,7 +31,7 @@ ALLOW = [
     # Yedekten geri yükleme: geri alınmış oy da "zaten var" sayılır, dirilmesin.
     ("src/lib/backup.ts", "SELECT COUNT(*) AS c FROM votes"),
     # Bu cihazın kendi satırı, yalnız zaman damgası karşılaştırılır.
-    ("src/lib/deviceQueue.ts", "SELECT updated_at FROM device_queue WHERE device_id = $1"),
+    ("src/lib/deviceQueue.ts", "FROM device_queue q LEFT JOIN now_playing n ON n.device_id = q.device_id"),
     # Açık olan listenin adı, kimliğiyle okunur.
     ("src/lib/playlistRadio.ts", "SELECT name FROM playlists WHERE id = $1"),
     # Eski dinleme, liste sonradan silinmiş olsa da o listenin tarzıyla yorumlanır.

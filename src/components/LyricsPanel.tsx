@@ -4,6 +4,7 @@ import { usePlayerStore } from "../store/usePlayerStore";
 import { useT } from "../lib/i18n";
 import { useAppStore } from "../store/useAppStore";
 import { motionOn, useMotion } from "../lib/motion";
+import { useOnline } from "../lib/net";
 import {
   fetchLyrics,
   loadLyricsOffset,
@@ -133,6 +134,15 @@ export default function LyricsPanel() {
   const [synced, setSynced] = useState<LrcLine[] | null>(null);
   const [plain, setPlain] = useState<string | null>(null);
   const [lyricsMs, setLyricsMs] = useState(0);
+  // İstek düştü ("söz yok" DEĞİL): ağ dönünce kendiliğinden yeniden denenir.
+  const [failed, setFailed] = useState(false);
+  const online = useOnline();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (online && failed) setAttempt((n) => n + 1);
+    // Yalnız ağ DÖNÜNCE: `failed` da izlense çalışmayan sunucuya durmadan sorardı.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online]);
   // + = sözler GEÇ gelsin. Parça başına hatırlanır (lib/lyrics.ts).
   const [offsetMs, setOffsetMs] = useState(0);
   const positionMs = rawPositionMs - offsetMs;
@@ -145,6 +155,7 @@ export default function LyricsPanel() {
     }
     let cancelled = false;
     setLoading(true);
+    setFailed(false);
     setSynced(null);
     setPlain(null);
     setLyricsMs(0);
@@ -156,12 +167,12 @@ export default function LyricsPanel() {
         setPlain(r.plain);
         setLyricsMs(r.lyricsMs);
       })
-      .catch(() => {})
+      .catch(() => !cancelled && setFailed(true))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [current?.id]);
+  }, [current?.id, attempt]);
 
   const activeIdx = synced ? findActive(synced, positionMs) : -1;
   // Aktif satırın ne kadarı okundu (0..1). Bir sonraki satırın zaman damgası
@@ -280,9 +291,13 @@ export default function LyricsPanel() {
           <div className="flex flex-col items-center gap-3 py-24 text-faint">
             <Music4 size={32} strokeWidth={1.5} />
             <p className="text-sm">
-              {current
+              {!current
+                ? t("lyrics.noTrack")
+                : !failed
                 ? t("lyrics.notFound")
-                : t("lyrics.noTrack")}
+                : online
+                ? t("lyrics.failed")
+                : t("common.offline")}
             </p>
           </div>
         )}

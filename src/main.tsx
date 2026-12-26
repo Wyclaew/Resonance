@@ -8,6 +8,7 @@ import "@fontsource-variable/jetbrains-mono";
 import "./index.css";
 import { restoreDurableStorage } from "./lib/durableStorage";
 import { applyLook, readFirstPaint } from "./lib/look";
+import { installCoverFallback } from "./lib/covers";
 import { invoke } from "@tauri-apps/api/core";
 
 // ⭐ ÖNEMLİ KONSOL HATALARI LOG DOSYASINA (v1.9.3): senkron ve uygulama
@@ -59,6 +60,7 @@ window.addEventListener("unhandledrejection", (e) => {
 });
 
 applyLook(readFirstPaint().look ?? "plain");
+installCoverFallback();
 
 // Cihaz kimliği + oturum, uygulama bunları okumadan ÖNCE diskten geri gelsin.
 void restoreDurableStorage().finally(() => {
