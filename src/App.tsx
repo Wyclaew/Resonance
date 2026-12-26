@@ -241,6 +241,8 @@ async function emitMiniState(): Promise<void> {
     status: p.status,
     volume: p.volume,
     muted: p.muted,
+    positionMs: p.positionMs,
+    durationMs: p.durationMs,
     nextTitle: nextItem?.title ?? "",
     nextArtist: nextItem?.artist ?? "",
     canVote: Boolean(c?.playlistId && c?.id),
@@ -533,12 +535,14 @@ function MainApp() {
   }, []);
 
   // Mini'ye durum iten efekt: bağımlılıklar mini'nin GÖSTERDİĞİ her alan.
-  // (Pozisyon burada YOK — o `playback-tick` ile saniyede 4 kez zaten gidiyor.)
+  // (Çalarken pozisyon burada YOK — `playback-tick` ile saniyede 4 kez gidiyor.
+  // Dururken motor boş olabilir ve tick taşımaz: sarma ancak böyle görünür.)
   const miniDeps = usePlayerStore((s) => {
     const n = s.queue[s.queueIndex + 1];
     return [
       s.current?.id,
       s.status,
+      s.status === "playing" ? "" : Math.round(s.positionMs),
       s.volume,
       s.muted,
       s.error,

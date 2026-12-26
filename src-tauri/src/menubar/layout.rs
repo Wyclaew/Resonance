@@ -48,8 +48,10 @@ pub const MARGIN: f64 = 28.0;
 const EDGE: f64 = 8.0;
 /// Gövdenin kenarında imlece tanınan pay.
 const SLOP: f64 = 5.0;
-/// Boynun genişliği ve gövdenin içine girdiği pay.
-const NECK_W: f64 = 30.0;
+/// Boynun genişliği.
+const NECK_W: f64 = 34.0;
+/// Logonun arkasındaki sekmenin logo ortasından yukarı payı.
+const TAB_RISE: f64 = 13.0;
 
 /// Logonun imlecin bulunduğu EKRANDAKİ yeri.
 ///
@@ -97,6 +99,23 @@ impl Placement {
             b.w + 2.0 * MARGIN,
             b.h + MARGIN + GAP,
         )
+    }
+
+    /// Logonun arkasındaki sekme (ekran koordinatı): menü çubuğunun altından
+    /// logonun üstüne kadar; alttan boyunla birleşir.
+    pub fn tab(&self) -> Rect {
+        let l = self.logo;
+        Rect::new(
+            l.mid_x() - NECK_W / 2.0,
+            l.y,
+            NECK_W,
+            (l.h / 2.0 + TAB_RISE).min(l.h),
+        )
+    }
+
+    /// Ekran noktası → içeriğin CSS noktası (sol üst köşeden, y aşağı).
+    pub fn to_content(&self, x: f64, y: f64) -> (f64, f64) {
+        (x - self.body.x, self.body.top() - y)
     }
 
     pub fn zone(&self, x: f64, y: f64) -> Zone {
@@ -254,6 +273,13 @@ mod tests {
         let b = Placement::new(Rect::new(-40.0, 1356.0, 34.0, 24.0), left).body;
         assert!(b.right() <= -8.0 && b.x >= -1912.0);
         assert_eq!(b.top(), 1356.0 - GAP);
+    }
+
+    #[test]
+    fn pointer_maps_to_content_from_the_top_left() {
+        let p = Placement::new(logo_at(800.0), SCREEN);
+        assert_eq!(p.to_content(p.body.x, p.body.top()), (0.0, 0.0));
+        assert_eq!(p.to_content(p.body.right(), p.body.y), (PANEL_W, PANEL_H));
     }
 
     #[test]

@@ -18,6 +18,12 @@ export interface MiniState {
   status: string;
   volume: number;
   muted: boolean;
+  /**
+   * Yayın anındaki konum ve süre. Akan konum `playback-tick` ile gelir; bu,
+   * açılıştan sonra henüz hiç çalınmamış (motora yüklenmemiş) parça içindir.
+   */
+  positionMs: number;
+  durationMs: number;
   /** Sıradaki parça (boşsa kuyruk bitti). */
   nextTitle: string;
   nextArtist: string;
@@ -91,6 +97,8 @@ export interface MenuBarPhase {
   visible: boolean;
   /** Tıklanarak sabitlendi: klavye panelde. */
   pinned: boolean;
+  /** "Saydamlığı azalt" açık: zemin düz, kapak rengi de sızmaz. */
+  solid: boolean;
 }
 
 /**

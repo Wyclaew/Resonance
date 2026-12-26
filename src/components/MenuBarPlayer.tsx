@@ -17,6 +17,7 @@ import { setPowerSave } from "../lib/motion";
 import { snapVolume } from "../lib/volume";
 import { useDocumentLang } from "../lib/useDocumentLang";
 import { usePlaybackBar } from "../lib/usePlaybackBar";
+import { usePanelHover } from "../lib/usePanelHover";
 import { useSettingsStore } from "../store/useSettingsStore";
 import type { MenuBarPhase, MiniCommand, MiniState } from "../lib/miniPlayer";
 import "../styles/menubar.css";
@@ -57,6 +58,7 @@ export default function MenuBarPlayer() {
     open: false,
     visible: false,
     pinned: false,
+    solid: false,
   });
   const [st, setSt] = useState<MiniState | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -67,6 +69,7 @@ export default function MenuBarPlayer() {
   const toggledAt = useRef(0);
   const volTimer = useRef<ReturnType<typeof setTimeout>>();
   const bar = usePlaybackBar();
+  usePanelHover(phase.visible);
   const note = useNote();
   const vote = useOptimisticVote(st, note.show);
 
@@ -105,6 +108,8 @@ export default function MenuBarPlayer() {
     const sub = listen<Tick>("playback-tick", ({ payload: p }) => {
       const held = Date.now() - toggledAt.current < TOGGLE_HOLD_MS;
       if (!held) setPlaying(p.playing);
+      // Motor boş: konum ve süre `mini-state`ten gelir (aşağıdaki efekt).
+      if (p.duration_ms <= 0) return;
       setDurMs(p.duration_ms);
       if (dragging.current) return;
       // Yazı saniyede bir değişir; çubuğu tarayıcının kendi animasyonu yürütür.
@@ -116,6 +121,18 @@ export default function MenuBarPlayer() {
       stopBar();
     };
   }, [phase.visible, syncBar, stopBar, dragging]);
+
+  // Parça değişince, henüz hiç çalınmamışken ya da dururken sarılınca doğru yere geç.
+  const { title, durationMs: stateDur = 0, positionMs: statePos = 0 } = st ?? {};
+  const restingPos = st?.status === "playing" ? null : statePos;
+  useEffect(() => {
+    if (!phase.visible || dragging.current) return;
+    setDurMs(title ? stateDur : 0);
+    setPosMs(Math.floor(statePos / 1000) * 1000);
+    syncBar(statePos, title ? stateDur : 0, false);
+    // `statePos` bilerek bağımlılık değil: çalarken konumu tick yürütür.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase.visible, title, stateDur, restingPos, syncBar]);
 
   // Sabitlenince klavye buraya gelir; halka ancak Tab'a basılınca görünür.
   useEffect(() => {
@@ -206,7 +223,7 @@ export default function MenuBarPlayer() {
       onKeyDown={onKeyDown}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {st?.thumbnail && (
+      {st?.thumbnail && !phase.solid && (
         <div
           key={st.thumbnail}
           aria-hidden

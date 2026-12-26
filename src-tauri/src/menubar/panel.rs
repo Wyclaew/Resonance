@@ -14,13 +14,13 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol};
 use objc2::{
-    define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
+    define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly,
 };
 use objc2_app_kit::{
     NSAccessibility, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua,
     NSAppearanceNameDarkAqua, NSBackingStoreType, NSColor, NSEvent, NSEventMask,
-    NSGlassEffectContainerView, NSGlassEffectView, NSPanel, NSResponder, NSScreen,
-    NSStatusBarButton, NSStatusWindowLevel, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSGlassEffectContainerView, NSGlassEffectView, NSMenu, NSPanel, NSResponder, NSScreen,
+    NSStatusBarButton, NSStatusItem, NSStatusWindowLevel, NSView,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
     NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
@@ -28,7 +28,9 @@ use objc2_foundation::{
     ns_string, NSNumber, NSObject, NSObjectNSKeyValueCoding, NSPoint, NSRect, NSRunLoop,
     NSRunLoopCommonModes, NSSize, NSString, NSTimer,
 };
-use objc2_quartz_core::{kCACornerCurveContinuous, CADisplayLink, CATransaction};
+use objc2_quartz_core::{
+    kCACornerCurveContinuous, CACornerMask, CADisplayLink, CATransaction,
+};
 use objc2_web_kit::WKWebView;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Listener};
@@ -47,8 +49,15 @@ const SAMPLE_SECS: f64 = 1.0 / 30.0;
 /// gelişte boş panel görünmez.
 const PREWARM: Duration = Duration::from_secs(3);
 
+/// Camın tonu: (parlaklık, opaklık).
+const GLASS_TINT_DARK: (f64, f64) = (0.08, 0.55);
+const GLASS_TINT_LIGHT: (f64, f64) = (1.0, 0.55);
+/// İçeriğe "imleç üstünde değil" demek için.
+const OUTSIDE: (i32, i32) = (-1, -1);
+
 thread_local! {
     static BAR: OnceCell<Rc<Bar>> = const { OnceCell::new() };
+    static MENU: OnceCell<Retained<NSMenu>> = const { OnceCell::new() };
 }
 
 fn bar() -> Option<Rc<Bar>> {
@@ -131,6 +140,15 @@ define_class!(
         fn frame(&self, _link: &AnyObject) {
             if let Some(b) = bar() {
                 b.frame();
+            }
+        }
+
+        /// Simgeye erişilebilirlikten basıldı (VoiceOver). Fare buraya düşmez:
+        /// onu kütüphanenin düğme üstündeki görünümü karşılar.
+        #[unsafe(method(pressed:))]
+        fn pressed(&self, _sender: Option<&AnyObject>) {
+            if let Some(b) = bar() {
+                b.handle(Event::ClickLogo);
             }
         }
 
@@ -273,8 +291,21 @@ impl Surface {
         }
     }
 
-    /// Düz zeminin rengi temayla değişir; cam ve bulanık malzeme bunu kendi yapar.
+    /// Düz zeminin rengi temayla değişir; bulanık malzeme bunu kendi yapar.
+    /// Cam arkasındakini fazla geçirir: açık temada siyah bir pencerenin
+    /// üstünde griye, koyu temada beyazın üstünde soluk bir tona kayar.
+    /// Hafif bir ton yazıyı her zeminde okunur tutar.
     fn paint(&self, dark: bool) {
+        if self.material == Material::Glass {
+            let (v, a) = if dark { GLASS_TINT_DARK } else { GLASS_TINT_LIGHT };
+            let tint = NSColor::colorWithSRGBRed_green_blue_alpha(v, v, v, a);
+            for view in [&self.neck, &self.body] {
+                if let Some(glass) = view.downcast_ref::<NSGlassEffectView>() {
+                    glass.setTintColor(Some(&tint));
+                }
+            }
+            return;
+        }
         if self.material != Material::Solid {
             return;
         }
@@ -320,6 +351,10 @@ struct Bar {
     app: AppHandle,
     mtm: MainThreadMarker,
     panel: Retained<BarPanel>,
+    /// Logonun arkasında beliren sekme. Ayrı pencere, çünkü fareyi geçirmesi
+    /// gerekir: logoya tıklama ve sağ tık menü çubuğuna gitmeli.
+    /// (Sistemin kendi vurgusu, `highlight`, macOS 27'de çizilmiyor.)
+    tab: Retained<BarPanel>,
     web: Retained<WKWebView>,
     button: Retained<NSStatusBarButton>,
     driver: Retained<Driver>,
@@ -335,6 +370,8 @@ struct Bar {
     /// Sol tuş basılı mı ve basış panelin içinde mi başladı?
     pressed: Cell<bool>,
     press_inside: Cell<bool>,
+    /// İçeriğe en son iletilen imleç konumu.
+    last_pointer: Cell<(i32, i32)>,
     dark: Cell<bool>,
     power_save: Cell<bool>,
 }
@@ -405,11 +442,34 @@ impl Bar {
             dragging: pressed && self.press_inside.get(),
             showing: self.showing(),
         });
+        self.share_pointer(zone);
         // Boşta işlemci yok: kapalıyken örnekleme durur, logoya girince
         // (menü çubuğunun kendi izleme alanı) yeniden başlar.
         let idle = self.phase.get() == Phase::Closed && zone == Zone::Outside && !self.showing();
         if idle || self.phase.get().is_pinned() {
             self.stop_sampling();
+        }
+    }
+
+    /// WebKit, anahtar olmayan pencerede imleç hareketini sayfaya hiç vermez;
+    /// düğmeler üstüne gelince tepki versin diye konumu biz iletiriz.
+    /// Sabitken pencere anahtardır ve sayfa imleci kendisi görür.
+    fn share_pointer(&self, zone: Zone) {
+        let Some(pl) = self.placement.get() else {
+            return;
+        };
+        if self.pressed.get() || self.phase.get().is_pinned() {
+            return;
+        }
+        let at = if zone == Zone::Panel {
+            let p = NSEvent::mouseLocation();
+            let (x, y) = pl.to_content(p.x, p.y);
+            (x as i32, y as i32)
+        } else {
+            OUTSIDE
+        };
+        if self.last_pointer.replace(at) != at {
+            let _ = self.app.emit_to(LABEL, "menubar-pointer", at);
         }
     }
 
@@ -438,7 +498,6 @@ impl Bar {
         }
         if was != wants || after.is_pinned() != before.is_pinned() {
             log::info!("menü çubuğu oynatıcısı: {before:?} → {after:?}");
-            self.button.highlight(wants);
             self.emit_phase();
             self.start_link();
         }
@@ -454,11 +513,35 @@ impl Bar {
             };
             let placement = Placement::new(logo, screen);
             self.placement.set(Some(placement));
+            self.last_pointer.set(OUTSIDE); // içerik kapanırken işareti sildi
             self.panel.setFrame_display(ns(placement.window()), false);
             self.prepare_surface(&placement);
+            self.prepare_tab(&placement);
             self.apply();
         }
+        self.tab.orderFrontRegardless();
         self.panel.orderFrontRegardless();
+    }
+
+    fn prepare_tab(&self, placement: &Placement) {
+        self.tab.setFrame_display(ns(placement.tab()), false);
+        let Some(layer) = self.tab.contentView().and_then(|v| v.layer()) else {
+            return;
+        };
+        // Menü çubuğunun tonu uygulamanın temasından değil duvar kâğıdından gelir.
+        let look = self.button.effectiveAppearance().name().to_string();
+        let (v, a) = if look.contains("Dark") {
+            (1.0, 0.2)
+        } else {
+            (0.0, 0.12)
+        };
+        layer.setBackgroundColor(Some(
+            &NSColor::colorWithSRGBRed_green_blue_alpha(v, v, v, a).CGColor(),
+        ));
+        layer.setCornerRadius(10.0);
+        layer.setMaskedCorners(
+            CACornerMask::LayerMinXMaxYCorner | CACornerMask::LayerMaxXMaxYCorner,
+        );
     }
 
     fn prepare_surface(&self, placement: &Placement) {
@@ -594,6 +677,7 @@ impl Bar {
             if !open {
                 self.placement.set(None);
                 self.panel.orderOut(None);
+                self.tab.orderOut(None);
                 self.emit_phase(); // içerik artık çizmeyi tümden bırakabilir
             }
             return;
@@ -621,6 +705,7 @@ impl Bar {
         CATransaction::setDisableActions(true);
         surface.apply(&shape, &self.web);
         self.panel.setAlphaValue(shape.alpha);
+        self.tab.setAlphaValue(p.clamp(0.0, 1.0));
         CATransaction::commit();
         if surface.material != Material::Glass {
             self.panel.invalidateShadow();
@@ -634,6 +719,7 @@ impl Bar {
             open: self.phase.get().wants_open(),
             visible: self.showing(),
             pinned: self.phase.get().is_pinned(),
+            solid: self.surface.borrow().as_ref().is_some_and(|s| s.material == Material::Solid),
         }
     }
 
@@ -677,6 +763,7 @@ pub struct PhasePayload {
     /// Kapanış animasyonu bitene kadar doğru kalır.
     visible: bool,
     pinned: bool,
+    solid: bool,
 }
 
 /// `mini-state` olayının burada gereken alanları (src/lib/miniPlayer.ts).
@@ -718,6 +805,7 @@ impl PlayerState {
 
 /// Simge kurulduktan sonra çağrılır (tray.rs).
 pub fn setup(app: &AppHandle) {
+    detach_menu(app);
     let h = app.clone();
     app.listen_any("mini-state", move |e| {
         let Ok(state) = serde_json::from_str::<PlayerState>(e.payload()) else {
@@ -737,6 +825,51 @@ pub fn setup(app: &AppHandle) {
             ensure(&app);
         });
     });
+}
+
+fn status_item(app: &AppHandle) -> Option<Retained<NSStatusItem>> {
+    let ptr = app
+        .tray_by_id(crate::tray::TRAY_ID)?
+        // Ham işaretçi yalnız closure sınırını geçmek için: çağrı zaten ana
+        // iş parçacığında.
+        .with_inner_tray_icon(|t| t.ns_status_item().map(|i| Retained::into_raw(i.clone()) as usize))
+        .ok()??;
+    // SAFETY: yukarıda `into_raw` ile verilen sahiplik tam bir kez geri alınır.
+    unsafe { Retained::from_raw(ptr as *mut NSStatusItem) }
+}
+
+/// Menüyü simgeden ayırır; yalnız sağ tıkta takılır (`show_menu`).
+///
+/// ⚠️ macOS 27'de menüsü TAKILI simgede sol tıkı da sistem karşılıyor: menü
+/// açılıyor, tıklama uygulamaya hiç gelmiyor (`show_menu_on_left_click(false)`
+/// etkisiz kalıyor).
+fn detach_menu(app: &AppHandle) {
+    let (Some(item), Some(mtm)) = (status_item(app), MainThreadMarker::new()) else {
+        return;
+    };
+    let Some(menu) = item.menu(mtm) else { return };
+    item.setMenu(None);
+    MENU.with(|m| {
+        let _ = m.set(menu);
+    });
+    // Sağ tıkı biz karşılıyoruz; kütüphane ayrıca düğmeye basmasın.
+    if let Some(tray) = app.tray_by_id(crate::tray::TRAY_ID) {
+        let _ = tray.with_inner_tray_icon(|t| t.set_show_menu_on_right_click(false));
+    }
+}
+
+fn show_menu(app: &AppHandle) {
+    let (Some(item), Some(mtm)) = (status_item(app), MainThreadMarker::new()) else {
+        return;
+    };
+    let (Some(button), Some(menu)) = (item.button(mtm), MENU.with(|m| m.get().cloned())) else {
+        return;
+    };
+    item.setMenu(Some(&menu));
+    // SAFETY: ana iş parçacığı; menü kapanana kadar dönmez.
+    unsafe { button.performClick(None) };
+    item.setMenu(None);
+    button.highlight(false);
 }
 
 /// Paneli (ilk seferde) kurar. Yalnız ana iş parçacığında.
@@ -762,23 +895,9 @@ fn ensure(app: &AppHandle) -> Option<Rc<Bar>> {
 
 fn build(app: &AppHandle) -> Result<Rc<Bar>, String> {
     let mtm = MainThreadMarker::new().ok_or("ana iş parçacığı değil")?;
-    let tray = app
-        .tray_by_id(crate::tray::TRAY_ID)
-        .ok_or("menü çubuğu simgesi yok")?;
-    let button = tray
-        .with_inner_tray_icon(|t| {
-            let mtm = MainThreadMarker::new()?;
-            // SendWrapper gerekmez: çağrı zaten ana iş parçacığında, ham
-            // işaretçi yalnız closure sınırını geçmek için.
-            t.ns_status_item()
-                .and_then(|i| i.button(mtm))
-                .map(|b| Retained::into_raw(b) as usize)
-        })
-        .map_err(|e| e.to_string())?
+    let button = status_item(app)
+        .and_then(|i| i.button(mtm))
         .ok_or("menü çubuğu düğmesi yok")?;
-    // SAFETY: yukarıda `into_raw` ile verilen sahiplik tam bir kez geri alınır.
-    let button = unsafe { Retained::from_raw(button as *mut NSStatusBarButton) }
-        .ok_or("menü çubuğu düğmesi boş")?;
 
     // İçerik Tauri'nin gizli bir penceresinde doğar (köprü, izinler ve olaylar
     // hazır gelsin), görünümü sonra kendi panelimize taşınır. Pencerenin kendisi
@@ -812,6 +931,54 @@ fn build(app: &AppHandle) -> Result<Rc<Bar>, String> {
     dress_webview(&web);
 
     let panel = BarPanel::new(mtm);
+    let tab = BarPanel::new(mtm);
+    dress_panel(&panel);
+    dress_panel(&tab);
+    panel.setTitle(ns_string!("Resonance"));
+    tab.setIgnoresMouseEvents(true);
+    tab.setHasShadow(false);
+    tab.setAccessibilityElement(false);
+    if let Some(v) = tab.contentView() {
+        v.setWantsLayer(true);
+    }
+
+    // İpucu balonu panelin önüne düşerdi; adı erişilebilirlik etiketi taşır.
+    button.setToolTip(None);
+    button.setAccessibilityLabel(Some(ns_string!("Resonance")));
+
+    let driver = Driver::new(mtm);
+    // SAFETY: hedef `pressed:` seçicisini uygular ve Bar kadar yaşar.
+    unsafe {
+        button.setTarget(Some(&driver));
+        button.setAction(Some(sel!(pressed:)));
+    }
+
+    Ok(Rc::new(Bar {
+        app: app.clone(),
+        mtm,
+        panel,
+        tab,
+        web,
+        button,
+        driver,
+        surface: RefCell::new(None),
+        started: Instant::now(),
+        phase: Cell::new(Phase::Closed),
+        spring: Cell::new(Spring::REST),
+        placement: Cell::new(None),
+        last_frame: Cell::new(Instant::now()),
+        sampler: RefCell::new(None),
+        link: RefCell::new(None),
+        click_monitor: RefCell::new(None),
+        pressed: Cell::new(false),
+        press_inside: Cell::new(false),
+        last_pointer: Cell::new(OUTSIDE),
+        dark: Cell::new(true),
+        power_save: Cell::new(false),
+    }))
+}
+
+fn dress_panel(panel: &BarPanel) {
     // SAFETY: ömrü biz yönetiyoruz; kapanınca kendini bırakmasın.
     unsafe { panel.setReleasedWhenClosed(false) };
     panel.setOpaque(false);
@@ -827,63 +994,37 @@ fn build(app: &AppHandle) -> Result<Rc<Bar>, String> {
     panel.setHidesOnDeactivate(false);
     panel.setCanHide(false); // ⌘H ana pencere içindir
     panel.setMovable(false);
-    panel.setTitle(ns_string!("Resonance"));
-
-    // İpucu balonu panelin önüne düşerdi; adı erişilebilirlik etiketi taşır.
-    let _ = tray.set_tooltip(None::<&str>);
-    button.setAccessibilityLabel(Some(ns_string!("Resonance")));
-
-    Ok(Rc::new(Bar {
-        app: app.clone(),
-        mtm,
-        panel,
-        web,
-        button,
-        driver: Driver::new(mtm),
-        surface: RefCell::new(None),
-        started: Instant::now(),
-        phase: Cell::new(Phase::Closed),
-        spring: Cell::new(Spring::REST),
-        placement: Cell::new(None),
-        last_frame: Cell::new(Instant::now()),
-        sampler: RefCell::new(None),
-        link: RefCell::new(None),
-        click_monitor: RefCell::new(None),
-        pressed: Cell::new(false),
-        press_inside: Cell::new(false),
-        dark: Cell::new(true),
-        power_save: Cell::new(false),
-    }))
 }
 
 fn dress_webview(web: &Retained<WKWebView>) {
     // SAFETY: anahtarlar WKWebView'de var (wry de saydamlık için aynısını
-    // kullanır); izleme alanının sahibi görünümün kendisidir.
+    // kullanır).
     unsafe {
         let no = NSNumber::numberWithBool(false);
         web.setValue_forKey(Some(&no), ns_string!("drawsBackground"));
         web.setUnderPageBackgroundColor(Some(&NSColor::clearColor()));
         // Tab düğmelerde de dursun (WebKit varsayılanı yalnız metin kutuları).
         web.configuration().preferences().setTabFocusesLinks(true);
-        // WebKit imleci yalnız ANAHTAR pencerede izler; üstüne gelerek açılan
-        // panel anahtar olmadığı için düğmeler hiç tepki vermezdi.
-        let area = NSTrackingArea::initWithRect_options_owner_userInfo(
-            NSTrackingArea::alloc(),
-            NSRect::ZERO,
-            NSTrackingAreaOptions::MouseMoved
-                | NSTrackingAreaOptions::MouseEnteredAndExited
-                | NSTrackingAreaOptions::ActiveAlways
-                | NSTrackingAreaOptions::InVisibleRect,
-            Some(web),
-            None,
-        );
-        web.addTrackingArea(&area);
     }
 }
 
 /// Menü çubuğu simgesinden gelen fare olayları (tray.rs).
 pub fn on_tray_event(app: &AppHandle, event: &TrayIconEvent) {
-    let Some(b) = ensure(app) else { return };
+    let b = ensure(app);
+    // Sağ tık menüyü açar; panel altında kalmasın.
+    if let TrayIconEvent::Click {
+        button: MouseButton::Right,
+        button_state: MouseButtonState::Down,
+        ..
+    } = event
+    {
+        if let Some(b) = b {
+            b.handle(Event::Dismiss);
+        }
+        show_menu(app);
+        return;
+    }
+    let Some(b) = b else { return };
     match event {
         TrayIconEvent::Enter { .. } | TrayIconEvent::Move { .. } => {
             if !b.phase.get().is_pinned() {
@@ -896,15 +1037,7 @@ pub fn on_tray_event(app: &AppHandle, event: &TrayIconEvent) {
             ..
         } => {
             b.handle(Event::ClickLogo);
-            // Simge bırakılınca vurgusunu kendi söndürür; açıkken yanık kalsın.
-            b.button.highlight(b.phase.get().wants_open());
         }
-        // Sağ tık menüyü açar; panel altında kalmasın.
-        TrayIconEvent::Click {
-            button: MouseButton::Right,
-            button_state: MouseButtonState::Down,
-            ..
-        } => b.handle(Event::Dismiss),
         _ => {}
     }
 }
