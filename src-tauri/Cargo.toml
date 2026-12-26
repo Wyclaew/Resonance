@@ -59,6 +59,62 @@ tokio = { version = "1", features = ["sync"] }
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 
+# YALNIZ macOS: menü çubuğu oynatıcısı (menubar/) kendi NSPanel'ini, sistemin
+# camını ve imleç takibini doğrudan AppKit ile kurar. Yeni paket gelmez; hepsi
+# Tauri'nin zaten çektiği sürümler, burada yalnız gereken sınıflar açılır.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSKeyValueCoding",
+    "NSRunLoop",
+    "NSString",
+    "NSTimer",
+    "NSValue",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "CADisplayLink",
+    "CALayer",
+    "CATransaction",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSAccessibility",
+    "NSAccessibilityProtocols",
+    "NSAppearance",
+    "NSButton",
+    "NSColor",
+    "NSControl",
+    "NSEvent",
+    "NSGlassEffectView",
+    "NSGraphics",
+    "NSPanel",
+    "NSResponder",
+    "NSScreen",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSTrackingArea",
+    "NSView",
+    "NSVisualEffectView",
+    "NSWindow",
+    "NSWorkspace",
+    "block2",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-quartz-core",
+] }
+objc2-web-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "WKPreferences",
+    "WKWebView",
+    "WKWebViewConfiguration",
+    "objc2-app-kit",
+] }
+
 [profile.release]
 # Hafif sürüm: küçük ikili, iyi performans.
 codegen-units = 1

@@ -80,8 +80,28 @@ function readGeometry(): Geometry {
   }
 }
 
-/** Mini pencereyi açar/kapatır; son konum ve boyu geri yükler. */
+/** macOS'ta yüzen mini pencere yoktur: oynatıcı menü çubuğundadır. */
+const hasMenuBarPlayer =
+  typeof navigator !== "undefined" && /Macintosh/i.test(navigator.userAgent);
+
+/** Rust'tan gelen panel durumu (src-tauri/src/menubar/panel.rs). */
+export interface MenuBarPhase {
+  open: boolean;
+  /** Kapanış animasyonu bitene kadar doğru kalır. */
+  visible: boolean;
+  /** Tıklanarak sabitlendi: klavye panelde. */
+  pinned: boolean;
+}
+
+/**
+ * macOS: menü çubuğu oynatıcısını sabitleyerek açar/kapatır.
+ * Windows: mini pencereyi açar/kapatır; son konum ve boyu geri yükler.
+ */
 export async function toggleMiniPlayer(): Promise<void> {
+  if (hasMenuBarPlayer) {
+    await invoke("menubar_toggle");
+    return;
+  }
   const g = readGeometry();
   const size = g.compact ? MINI_SIZES.compact : MINI_SIZES.full;
   await invoke("toggle_mini_player", {

@@ -1,0 +1,414 @@
+/* MENÜ ÇUBUĞU OYNATICISI (yalnız macOS). Cam ve köşe yuvarlağı AppKit'tedir
+   (src-tauri/src/menubar/panel.rs); burada yalnız camın üstündeki içerik var.
+   Boy, layout.rs'teki PANEL_W × PANEL_H ile aynıdır: 324 × 186. */
+
+:root[data-surface="menubar"],
+:root[data-surface="menubar"] body {
+  background: transparent;
+}
+
+.mb {
+  --ink: 255 255 255;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 324px;
+  height: 186px;
+  padding: 14px 16px 12px;
+  overflow: hidden;
+  outline: none;
+  cursor: default;
+  color: rgb(var(--ink) / 0.94);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.3;
+  transform: translateY(-5px) scale(0.985);
+  transform-origin: 50% 0;
+  transition: transform 0.32s var(--ease);
+}
+.mb[data-open="true"] {
+  transform: none;
+}
+:root[data-theme="light"] .mb {
+  --ink: 0 0 0;
+  color: rgb(var(--ink) / 0.88);
+}
+
+/* Kapağın rengi camın içine çok hafif sızar; durağandır, işlemci harcamaz. */
+.mb-tint {
+  position: absolute;
+  inset: -40px;
+  z-index: -1;
+  background-position: center;
+  background-size: cover;
+  filter: blur(38px) saturate(1.5);
+  opacity: 0.2;
+  mask-image: radial-gradient(75% 95% at 18% 14%, #000 0%, transparent 100%);
+  animation: mb-tint 0.6s ease both;
+}
+@keyframes mb-tint {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ── Üst: kapak, ad, sanatçı ─────────────────────────────────────────────── */
+.mb-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mb-cover {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 11px;
+  background: rgb(var(--ink) / 0.09);
+  color: rgb(var(--ink) / 0.4);
+  box-shadow:
+    0 4px 12px rgb(0 0 0 / 0.2),
+    0 0 0 0.5px rgb(0 0 0 / 0.18);
+  transform: scale(0.94);
+  transition: transform 0.45s var(--ease);
+}
+.mb-cover[data-playing="true"] {
+  transform: none;
+}
+.mb-cover-logo {
+  width: 32px;
+  height: 32px;
+}
+.mb-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: mb-fade 0.35s ease both;
+}
+.mb-text {
+  min-width: 0;
+  flex: 1;
+}
+.mb-title,
+.mb-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: mb-swap 0.35s var(--ease) both;
+}
+.mb-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.mb-sub {
+  min-height: 17px;
+  color: rgb(var(--ink) / 0.62);
+}
+.mb-sub[data-tone="error"] {
+  color: color-mix(in oklab, var(--color-down) 62%, rgb(var(--ink)));
+}
+.mb-sub[data-tone="note"] {
+  color: rgb(var(--ink) / 0.85);
+}
+@keyframes mb-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes mb-swap {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* ── Düğmeler ────────────────────────────────────────────────────────────── */
+.mb-btn {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgb(var(--ink));
+  transition:
+    background-color 0.15s ease,
+    transform 0.25s var(--ease);
+}
+/* Saydamlık renkte değil simgede: dolgu ile çizgi üst üste binince iz kalırdı. */
+.mb-btn svg {
+  opacity: var(--dim, 0.74);
+  transition: opacity 0.15s ease;
+}
+.mb-btn:hover:not(:disabled) {
+  --dim: 0.96;
+  background: rgb(var(--ink) / 0.1);
+}
+.mb-btn:active:not(:disabled) {
+  background: rgb(var(--ink) / 0.17);
+  transform: scale(0.9);
+}
+.mb-btn:disabled {
+  opacity: 0.32;
+}
+.mb-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+.mb-open {
+  align-self: flex-start;
+  width: 26px;
+  height: 26px;
+  margin: -3px -5px 0 0;
+  --dim: 0.5;
+}
+
+/* ── İlerleme ve ses kolları ─────────────────────────────────────────────── */
+.mb-seek {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 10px;
+}
+.mb-time {
+  min-width: 30px;
+  color: rgb(var(--ink) / 0.55);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.mb-time-end {
+  text-align: right;
+}
+.mb-track {
+  position: relative;
+  flex: 1;
+  height: 16px;
+}
+.mb-rail {
+  position: absolute;
+  inset: 6px 0;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(var(--ink) / 0.17);
+  transition: inset 0.2s var(--ease);
+}
+.mb-track:hover .mb-rail,
+.mb-track:focus-within .mb-rail {
+  inset: 5px 0;
+}
+.mb-fill {
+  height: 100%;
+  background: rgb(var(--ink) / 0.88);
+  transform: translateX(-100%);
+}
+.mb-knob-lane {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.mb-knob {
+  position: absolute;
+  top: 2px;
+  left: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.35),
+    0 0 0 0.5px rgb(0 0 0 / 0.12);
+  opacity: 0;
+  transform: scale(0.4);
+  transition:
+    opacity 0.15s ease,
+    transform 0.2s var(--ease);
+}
+.mb-track:hover .mb-knob,
+.mb-track:focus-within .mb-knob {
+  opacity: 1;
+  transform: none;
+}
+/* Asıl denetim görünmez bir range: sürükleme, klavye ve VoiceOver hazır gelir.
+   Tutamak 1px → imlecin altı ile çizilen kol birebir çakışır. */
+.mb-track input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  opacity: 0;
+}
+.mb-track input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 1px;
+  height: 16px;
+}
+.mb-track:has(input:focus-visible) .mb-rail {
+  box-shadow: 0 0 0 2px var(--color-accent);
+  overflow: hidden;
+}
+.mb-seek[data-disabled="true"] .mb-knob {
+  display: none;
+}
+.mb-seek[data-loading="true"] .mb-rail::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(var(--ink) / 0.5), transparent);
+  animation: mb-loading 1.1s ease-in-out infinite;
+}
+@keyframes mb-loading {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* ── Çalma denetimleri ───────────────────────────────────────────────────── */
+.mb-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding: 0 14px;
+}
+.mb-skip {
+  width: 36px;
+  height: 36px;
+  --dim: 0.88;
+}
+.mb-play {
+  width: 42px;
+  height: 42px;
+  background: rgb(var(--ink) / 0.13);
+  --dim: 0.96;
+}
+.mb-play:hover:not(:disabled) {
+  background: rgb(var(--ink) / 0.2);
+}
+.mb-play > svg {
+  grid-area: 1 / 1;
+  transition:
+    opacity 0.16s ease,
+    transform 0.28s var(--ease);
+}
+.mb-icon-play {
+  translate: 1px 0;
+}
+/* Seçici, yukarıdaki genel simge saydamlığını ezecek kadar belirli olmalı. */
+.mb-play[data-playing="true"] > .mb-icon-play,
+.mb-play[data-playing="false"] > .mb-icon-pause {
+  opacity: 0;
+  transform: scale(0.5);
+}
+.mb-spinner {
+  position: absolute;
+  inset: 0;
+  border: 2px solid transparent;
+  border-top-color: rgb(var(--ink) / 0.8);
+  border-radius: 999px;
+  animation: mb-spin 0.8s linear infinite;
+}
+@keyframes mb-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.mb-vote {
+  width: 32px;
+  height: 32px;
+}
+.mb-vote[aria-pressed="true"],
+.mb-vote[aria-pressed="true"]:hover {
+  --dim: 1;
+  color: var(--color-accent);
+}
+.mb-vote[data-dir="down"][aria-pressed="true"],
+.mb-vote[data-dir="down"][aria-pressed="true"]:hover {
+  color: var(--color-down);
+}
+.mb-vote-icon {
+  display: grid;
+  place-items: center;
+}
+.mb-vote-icon[data-pulse="ok"] {
+  animation: mb-pop 0.45s var(--ease);
+}
+.mb-vote-icon[data-pulse="no"] {
+  animation: mb-shake 0.36s ease;
+}
+@keyframes mb-pop {
+  0% {
+    transform: scale(0.7);
+  }
+  45% {
+    transform: scale(1.32) rotate(-8deg);
+  }
+}
+@keyframes mb-shake {
+  25% {
+    transform: translateX(-3px);
+  }
+  50% {
+    transform: translateX(3px);
+  }
+  75% {
+    transform: translateX(-2px);
+  }
+}
+
+/* ── Alt: sıradaki ve ses ────────────────────────────────────────────────── */
+.mb-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  font-size: 11px;
+}
+.mb-next {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  gap: 5px;
+  color: rgb(var(--ink) / 0.5);
+  animation: mb-swap 0.35s var(--ease) both;
+}
+.mb-next b {
+  overflow: hidden;
+  color: rgb(var(--ink) / 0.74);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mb-mute {
+  width: 22px;
+  height: 22px;
+}
+.mb-volume {
+  flex: none;
+  width: 78px;
+}
+.mb-volume .mb-fill {
+  transform: translateX(calc(var(--pct) - 100%));
+}
+.mb-volume .mb-knob-lane {
+  transform: translateX(var(--pct));
+}
+.mb-volume[data-boost="true"] .mb-fill {
+  background: var(--color-down);
+}
