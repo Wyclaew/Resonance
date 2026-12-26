@@ -7,8 +7,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use crate::native_dl;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
+
+#[path = "prepare.rs"]
+mod prepare;
+pub use prepare::{ensure_audio, prepare_audio, prewarm_urls, Prepared, Purpose};
 
 // Aynı video_id için eşzamanlı ensure_audio çağrılarını SERİLEŞTİRİR. Play +
 // prefetch + radyo besleme aynı şarkıyı aynı anda indirmeye kalkınca aynı
@@ -420,24 +423,6 @@ fn run_yt_dlp_timeout(
         }
     }
     Ok(out)
-}
-
-// Kalıcı (kurtarılamaz) YouTube hatası mı? Video silinmiş/özel/erişilemez ise
-// ne çerez ne başka client kurtarır → boşuna tekrar denemeyip hemen vazgeç.
-// DİKKAT: "requested format is not available" (aralıklı throttle) buraya
-// GİRMEMELİ — o geçici, tekrar denenebilir.
-fn is_permanent_error(stderr: &str) -> bool {
-    let s = stderr.to_lowercase();
-    s.contains("video unavailable")
-        || s.contains("this video is not available")
-        || s.contains("video is not available")
-        || s.contains("private video")
-        || s.contains("removed by the uploader")
-        || s.contains("has been removed")
-        || s.contains("no longer available")
-        || s.contains("terminated")
-        || s.contains("members-only")
-        || s.contains("who has blocked it")
 }
 
 /// InnerTube arama yolunun karşılayabildiği en büyük `limit` (tek sayfa ~20 video).
@@ -902,105 +887,6 @@ fn ffmpeg() -> Command {
     c
 }
 
-
-
-
-
-/// ⭐ İNDİRİRKEN ÇALMA: adresi çöz, indirmeyi ffmpeg'e boru ile bağla ve
-/// dosya çalınabilir hâle gelir gelmez dön (tamamlanmasını BEKLEMEZ).
-///
-/// Adres sırası `ensure_audio` ile aynı mantık: önbellek → InnerTube →
-/// yt-dlp. Herhangi bir adımda takılırsa hata döner ve çağıran taraf normal
-/// (indir → dönüştür → çal) yoluna düşer — yani bu yol yalnızca HIZLANDIRIR,
-/// hiçbir zaman tek çare değildir.
-pub fn stream_audio(
-    cache_dir: &Path,
-    video_id: &str,
-    cookies: Option<&str>,
-) -> anyhow::Result<native_dl::StreamHandle> {
-    require_video_id(video_id)?;
-    std::fs::create_dir_all(cache_dir)?;
-    let low = audio_quality() == "low";
-
-    // ⭐ BAĞLANTI SAĞLIKSIZSA AKIŞ YAPMA (v1.8.8). İndirirken çalma yalnız
-    // indirme, çalmadan HIZLI olduğunda kazançlı; yavaş/kopan bağlantıda
-    // okuyucu yazıcıya yetişiyor ve ses callback'i beklemek zorunda kalıyor →
-    // CIZIRTI. Ölçülmüş sağlık verisi kötüyse normal yola düşüyoruz: ilk ses
-    // biraz geç gelir ama TEMİZ gelir.
-    let (mbps, fails, _) = native_dl::health();
-    if fails > 0.25 || (mbps > 0.0 && mbps < 1.5) {
-        anyhow::bail!("bağlantı akış için yavaş/dengesiz (mbps={mbps:.2}, hata={fails:.2})");
-    }
-
-    // "medium" yeniden kodlama istiyor (kaynakta 96k yok) → akış yolunda
-    // `-c:a copy` kullanıldığı için bu kademe desteklenmez, normal yola bırak.
-    if audio_quality() == "medium" {
-        anyhow::bail!("orta kalite akışlı çalmayı desteklemiyor");
-    }
-
-    // ⛔ InnerTube adresi BU YOLDA KULLANILMAZ — ölçüldü (entegrasyon testi):
-    // o adres PO Token olmadan 1 MB'da 403 veriyor. Normal indirmede bu yalnız
-    // "bir katman düştü" demek, ama AKIŞTA şarkı ortasında SESİN KESİLMESİ
-    // demektir. Akış yalnız kısıtsız adreslerle çalışır: önbellek (ısıtmadan,
-    // yt-dlp kaynaklı) veya taze yt-dlp çözümü.
-    let src = match native_dl::cached_source(video_id) {
-        Some(s) => s,
-        None => {
-            {
-                let url = format!("https://www.youtube.com/watch?v={video_id}");
-                let fmt = if low {
-                    "bestaudio[ext=m4a][abr<=70]/bestaudio[abr<=70]/bestaudio[ext=m4a]/bestaudio/best"
-                } else {
-                    "bestaudio[ext=m4a]/bestaudio/best[height<=480]/best"
-                };
-                let args: Vec<&str> = vec![
-                    "-f", fmt, "--no-playlist", "--no-warnings", "--", &url,
-                ];
-                let (u, ua, len) = resolve_url_with_ytdlp(
-                    &args,
-                    Some("youtube:player_client=web_embedded"),
-                    None,
-                )
-                .or_else(|| resolve_url_with_ytdlp(&args, None, None))
-                .or_else(|| {
-                    if cookies.map(|c| !c.is_empty()).unwrap_or(false) {
-                        resolve_url_with_ytdlp(&args, None, cookies)
-                    } else {
-                        None
-                    }
-                })
-                .ok_or_else(|| anyhow::anyhow!("akış için adres çözülemedi"))?;
-                native_dl::cache_url(video_id, &u, &ua, len);
-                native_dl::AudioSource {
-                    url: u,
-                    user_agent: ua,
-                    content_length: len,
-                    via: "yt-dlp".into(),
-                }
-            }
-        }
-    };
-
-    // ⭐ AKIŞA GİRMEDEN ÖNCE ADRESİ DOĞRULA (v1.8.5).
-    // Kısıtlı bir adresle akış başlatmak, şarkının ortasında sesin kesilmesi
-    // demek: indirme 403 alınca dosya eksik kalıyor, ses motoru dosyanın
-    // sonuna gelip "bitti" sanıyor ve sıradakine geçiyor. Normal indirmede
-    // aynı durum yalnız "bir katman düştü" anlamına geldiği için zararsızdı.
-    if !native_dl::probe_url(&src) {
-        anyhow::bail!("akış için adres kısıtlı (sağlık testi)");
-    }
-
-    let dest = cache_dir.join(format!("{video_id}.stream.aac"));
-    let t0 = std::time::Instant::now();
-    let h = native_dl::stream_to_adts(src, dest, ffmpeg())?;
-    log::info!(
-        "akışlı çalma başladı {video_id}: ilk ses {:.2} sn",
-        t0.elapsed().as_secs_f32()
-    );
-    Ok(h)
-}
-
-
 // ═══════════════════════════════════════════════════════════════════════════
 // YEREL MÜZİK DOSYALARI (v1.8.3)
 //
@@ -1416,13 +1302,7 @@ pub fn diagnose(cache_dir: &Path, cookies: Option<&str>) -> String {
     let mut native_ok = false;
     if let Ok(src) = &native {
         let t = std::time::Instant::now();
-        match native_dl::fetch_with_url(
-            cache_dir,
-            "diag_native",
-            &src.url,
-            &src.user_agent,
-            src.content_length,
-        ) {
+        match native_dl::fetch_source(cache_dir, "diag_native", src) {
             Ok(p) => {
                 native_ok = true;
                 let sz = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
@@ -1439,31 +1319,16 @@ pub fn diagnose(cache_dir: &Path, cookies: Option<&str>) -> String {
 
     // ── KATMAN 2: adresi yt-dlp çözer, baytları BİZ indiririz ─────────────
     // Pratikte kurtaran yol genelde bu.
-    let base = format!("https://www.youtube.com/watch?v={TEST_ID}");
-    let args: Vec<&str> = vec![
-        "-f",
-        "bestaudio[ext=m4a]/bestaudio/best",
-        "--no-playlist",
-        "--no-warnings",
-        "--",
-        &base,
-    ];
     let t_res = std::time::Instant::now();
-    let resolved = resolve_url_with_ytdlp(&args, Some("youtube:player_client=web_embedded"), None)
-        .or_else(|| resolve_url_with_ytdlp(&args, None, None))
-        .or_else(|| {
-            if cookies.map(|c| !c.is_empty()).unwrap_or(false) {
-                resolve_url_with_ytdlp(&args, None, cookies)
-            } else {
-                None
-            }
-        });
+    let resolved = prepare::resolve_any(TEST_ID, cookies);
     line(
         &mut out,
         "katman 2 · kendi indirici (yt-dlp adres çözümü)",
         match &resolved {
-            Some((_, _, len)) => format!(
-                "adres tamam ({len} bayt, {:.1} sn)",
+            Some(s) => format!(
+                "adres tamam ({}, {} bayt, {:.1} sn)",
+                s.via,
+                s.content_length,
                 t_res.elapsed().as_secs_f32()
             ),
             None => "adres ÇÖZÜLEMEDİ".to_string(),
@@ -1471,9 +1336,9 @@ pub fn diagnose(cache_dir: &Path, cookies: Option<&str>) -> String {
     );
 
     let mut downloaded = false;
-    if let Some((u, ua, len)) = &resolved {
+    if let Some(src) = &resolved {
         let t = std::time::Instant::now();
-        match native_dl::fetch_with_url(cache_dir, "diag", u, ua, *len) {
+        match native_dl::fetch_source(cache_dir, "diag", src) {
             Ok(p) => {
                 downloaded = true;
                 let sz = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
@@ -1496,7 +1361,7 @@ pub fn diagnose(cache_dir: &Path, cookies: Option<&str>) -> String {
     // yolluyordu.
     let _ = std::fs::remove_file(cache_dir.join(format!("{TEST_ID}.aac")));
     let t_full = std::time::Instant::now();
-    let full_chain = ensure_audio(cache_dir, TEST_ID, cookies);
+    let full_chain = ensure_audio(cache_dir, TEST_ID, cookies, false);
     line(
         &mut out,
         "tam zincir (tüm katmanlar + ffmpeg)",
@@ -1545,148 +1410,6 @@ pub fn diagnose(cache_dir: &Path, cookies: Option<&str>) -> String {
     });
     out.push('\n');
     out
-}
-
-/// ⭐ TOPLU URL ÇÖZÜMÜ — sıradaki şarkıların adreslerini ÖNDEN çöz.
-///
-/// ÖLÇÜM (2026-08-19, 4 video): ayrı ayrı 9.98 sn (2.50 sn/video), TEK
-/// yt-dlp çağrısıyla 7.63 sn (1.91 sn/video) → 1.3×. Asıl kazanç ise
-/// zamanlamada: iş ARKA PLANDA yapıldığı için kullanıcı ileri atladığında
-/// şarkı başına ~2.5 sn'lik çözüm beklemesi tamamen ortadan kalkar.
-///
-/// Sonuçlar `native_dl` URL önbelleğine yazılır; dosya İNDİRİLMEZ.
-pub fn prewarm_urls(video_ids: &[String], cookies: Option<&str>) {
-    if video_ids.is_empty() {
-        return;
-    }
-    let fmt = if audio_quality() == "low" {
-        "bestaudio[ext=m4a][abr<=70]/bestaudio[abr<=70]/bestaudio[ext=m4a]/bestaudio/best"
-    } else {
-        "bestaudio[ext=m4a]/bestaudio/best[height<=480]/best"
-    };
-    // ⭐ Zaten önbellekte adresi olanları TEKRAR çözme. `prefetchNext` her
-    // şarkı yüklemesinde ısıtma çağırıyor; süzmezsek aynı 8 şarkı için
-    // defalarca yt-dlp çalıştırılırdı (her tur ~16 sn boşa iş).
-    let pending: Vec<&String> = video_ids
-        .iter()
-        .filter(|v| is_valid_video_id(v) && native_dl::cached_source(v).is_none())
-        .collect();
-    if pending.is_empty() {
-        return;
-    }
-    let urls: Vec<String> = pending
-        .iter()
-        .map(|v| format!("https://www.youtube.com/watch?v={v}"))
-        .collect();
-    let mut args: Vec<&str> = vec![
-        "--extractor-args",
-        "youtube:player_client=web_embedded",
-        "-j",
-        "-f",
-        fmt,
-        "--no-playlist",
-        "--no-warnings",
-        "--",
-    ];
-    for u in &urls {
-        args.push(u);
-    }
-
-    log::info!("adres ısıtma başlıyor: {} şarkı", pending.len());
-    let out = match run_yt_dlp(&args, cookies) {
-        Ok(o) => o,
-        Err(e) => {
-            log::warn!("adres ısıtma çalıştırılamadı: {e}");
-            return;
-        }
-    };
-    if !out.status.success() {
-        log::warn!(
-            "adres ısıtma başarısız: {}",
-            first_line(&String::from_utf8_lossy(&out.stderr))
-        );
-    }
-    // `-j` her video için AYRI bir JSON satırı yazar.
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut n = 0;
-    for line in text.lines() {
-        let line = line.trim();
-        if !line.starts_with('{') {
-            continue;
-        }
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        let (Some(id), Some(url)) = (v["id"].as_str(), v["url"].as_str()) else {
-            continue;
-        };
-        let len = v["filesize"]
-            .as_u64()
-            .or_else(|| v["filesize_approx"].as_u64())
-            .unwrap_or(0);
-        if len == 0 {
-            continue;
-        }
-        let ua = v["http_headers"]["User-Agent"]
-            .as_str()
-            .unwrap_or("Mozilla/5.0");
-        native_dl::cache_url(id, url, ua, len);
-        n += 1;
-    }
-    if n > 0 {
-        log::info!(
-            "{n} şarkının adresi önden çözüldü (önbellek: {})",
-            native_dl::cached_count()
-        );
-    }
-}
-
-/// yt-dlp'yi YALNIZ URL ÇÖZÜCÜ olarak kullan (`-j`): indirme yapmaz, seçilen
-/// formatın gerçek CDN adresini + gerekli User-Agent'ı verir.
-///
-/// ⭐ NEDEN: ölçüldü (2026-08-19) — yt-dlp'nin çözdüğü URL'ye elle `Range`
-/// istekleri atınca tüm parçalar 206/200 dönüyor. Yani duvar URL ÇÖZÜMÜNDE;
-/// baytları çekmek serbest. URL'yi alıp indirmeyi kendi indiricimize
-/// (native_dl) vermek, yt-dlp'nin indirme katmanındaki 403 davranışını ve
-/// yarıda kopunca baştan başlama sorununu tamamen devre dışı bırakır.
-fn resolve_url_with_ytdlp(
-    base_args: &[&str],
-    extra: Option<&str>,
-    cookies: Option<&str>,
-) -> Option<(String, String, u64)> {
-    // ⚠️ `-j` MUTLAKA `--`'den ÖNCE gelmeli: base_args `… -- <url>` ile bitiyor
-    // ve `--` sonrasındaki her şey POZİSYONEL argüman sayılır. (Bu hata bir kez
-    // yapıldı: katman 2 sessizce hiç çalışmadı.)
-    let mut a: Vec<&str> = Vec::new();
-    if let Some(e) = extra {
-        a.push("--extractor-args");
-        a.push(e);
-    }
-    a.push("-j");
-    a.extend_from_slice(base_args);
-    let out = run_yt_dlp(&a, cookies).ok()?;
-    if !out.status.success() {
-        log::info!(
-            "URL çözümü başarısız ({}): {}",
-            extra.unwrap_or("default"),
-            first_line(&String::from_utf8_lossy(&out.stderr))
-        );
-        return None;
-    }
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let url = v["url"].as_str()?.to_string();
-    let len = v["filesize"]
-        .as_u64()
-        .or_else(|| v["filesize_approx"].as_u64())
-        .unwrap_or(0);
-    if len == 0 {
-        return None; // boyut bilinmeden parçalı indirme yapılamaz
-    }
-    let ua = v["http_headers"]["User-Agent"]
-        .as_str()
-        .unwrap_or("Mozilla/5.0")
-        .to_string();
-    Some((url, ua, len))
 }
 
 /// Ses dosyasının ENTEGRE YÜKSEKLİĞİNİ (LUFS) ve tepe seviyesini (dBTP) ölçer.
@@ -1762,10 +1485,6 @@ pub fn measure_features(
     Ok(None)
 }
 
-/// En son başarılı indirme yolu (STRATEGIES indeksi). Bkz. ensure_audio.
-static LAST_GOOD_STRATEGY: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
 /// Log'u şişirmemek için hata çıktısının ilk anlamlı satırı.
 fn first_line(s: &str) -> String {
     s.lines()
@@ -1797,360 +1516,11 @@ fn find_src(cache_dir: &Path, video_id: &str) -> Option<PathBuf> {
     None
 }
 
-/// Videonun sesini cache'e indirir (varsa indirmeden döner). Yol döndürür.
+/// İndirilen kaynağı (`<id>.src.*`) çalınabilir ADTS'ye çevirir, kaynağı siler.
 ///
-/// Hız için: bestaudio (m4a) indirilir ve ffmpeg ile YENİDEN KODLAMADAN
-/// (-c:a copy) ADTS .aac'ye remux edilir (~0.1sn). Bu, mp3 dönüşümünün
-/// (~2sn) maliyetini kaldırır ve rodio'nun m4a/MP4 başlatma paniğini önler
-/// (panik MP4 konteynerinde; ADTS akışında yok). m4a değilse (opus/webm)
-/// aac'ye transcode'a düşülür.
-/// ⭐ BORU HATTI: İNDİRİRKEN DÖNÜŞTÜR (v1.9.0).
-///
-/// Klasik yol: önce dosyanın TAMAMI inip diske yazılır, SONRA ffmpeg onu
-/// ADTS'ye çevirir — iki iş sırayla yapılır. Oysa indirdiğimiz baytları
-/// doğrudan ffmpeg'in borusuna verirsek dönüştürme indirmeyle BİRLİKTE akar
-/// ve dönüştürme süresi (~0.3-0.5 sn) tamamen kaybolur. Akış yolu (v1.8.1)
-/// zaten bunu yapıyordu; burada aynı motoru "sonuna kadar bekleyen" biçimde
-/// normal indirmede de kullanıyoruz.
-///
-/// ⚠️ Yalnız GÜVENLİ olduğu durumda: kaynak mp4/m4a (ADTS'ye `-c:a copy` ile
-/// geçebilir) ve kalite ayarı yeniden kodlama istemiyor. Aksi hâlde None döner
-/// ve çağıran klasik yola devam eder — davranış değişmez.
-fn pipeline_to_aac(
-    cache_dir: &Path,
-    video_id: &str,
-    src: native_dl::AudioSource,
-) -> Option<std::path::PathBuf> {
-    if audio_quality() == "medium" {
-        return None; // 96k yeniden kodlama gerekir, `copy` yetmez
-    }
-    // googlevideo adresi taşıdığı mime'ı söyler; mp4 değilse `copy` başarısız
-    // olur ve dosyayı BOŞUNA bir kez daha indirmek zorunda kalırdık.
-    let is_mp4 = src.url.contains("mime=audio%2Fmp4") || src.url.contains("mime=audio/mp4");
-    if !is_mp4 {
-        return None;
-    }
-    if !native_dl::probe_url(&src) {
-        return None;
-    }
-    let dest = cache_dir.join(format!("{video_id}.stream.aac"));
-    let h = native_dl::stream_to_adts(src, dest, ffmpeg()).ok()?;
-    // Akış yolundan farkı: burada SONUNA KADAR bekliyoruz.
-    while !h.done.load(std::sync::atomic::Ordering::Relaxed) {
-        std::thread::sleep(std::time::Duration::from_millis(40));
-    }
-    let _ = std::fs::remove_file(&h.path); // geçici .stream.aac
-    if h.failed.load(std::sync::atomic::Ordering::Relaxed) {
-        return None;
-    }
-    // stream_to_adts başarıda nihai ada kopyalar.
-    let final_path = cache_dir.join(format!("{video_id}.aac"));
-    final_path.exists().then_some(final_path)
-}
-
-pub fn ensure_audio(
-    cache_dir: &Path,
-    video_id: &str,
-    cookies: Option<&str>,
-) -> anyhow::Result<PathBuf> {
-    require_video_id(video_id)?;
-    std::fs::create_dir_all(cache_dir)?;
-    if let Some(p) = find_cached(cache_dir, video_id) {
-        return Ok(p);
-    }
-    // Şarkının hazır olma süresi — "çalmaya basınca ne kadar bekliyorum"
-    // sorusunun tek güvenilir cevabı. Aşamalar (adres/indirme/remux) ayrı ayrı
-    // loglanıyor; bu toplam.
-    let t_start = std::time::Instant::now();
-
-    // Aynı video için başka bir indirme sürüyorsa bekle (dosya çakışmasını önle).
-    let lock = inflight_lock(video_id);
-    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    // Kilidi aldıktan sonra tekrar bak: beklerken başka çağrı indirmiş olabilir.
-    if let Some(p) = find_cached(cache_dir, video_id) {
-        return Ok(p);
-    }
-
-    let url = format!("https://www.youtube.com/watch?v={video_id}");
-    let dl_tmpl = cache_dir.join(format!("{video_id}.src.%(ext)s"));
-
-    // Panik yerine anlaşılır hata: Windows'ta yol geçersiz UTF-8 içerebilir.
-    let dl_tmpl_str = dl_tmpl
-        .to_str()
-        .ok_or_else(|| anyhow::anyhow!("önbellek yolu okunamadı (geçersiz karakter)"))?;
-    let ff = ffmpeg_path();
-    let ff_str = ff.as_ref().map(|p| p.to_string_lossy());
-
-    // Teşhis: hangi ikilileri ve ffmpeg yolunu kullanıyoruz? (Windows'ta
-    // sidecar bulunamazsa burada görünür.)
-    log::info!(
-        "ensure_audio {video_id}: yt-dlp={:?}, ffmpeg={:?}",
-        resolve_bin("yt-dlp"),
-        ff.as_deref().map(|p| p.display().to_string())
-    );
-    // ⭐ SES KALİTESİ (v1.6.0): kullanıcı ayarı. "low" seçilirse YouTube'un
-    // düşük bit hızlı m4a'sı (itag 139, ~48k HE-AAC) tercih edilir → dosyalar
-    // ~3 kat küçülür. Kalite gözle görülür düşer; bu yüzden VARSAYILAN "high".
-    // Kaliteyi düşürmeden küçültmek mümkün değil: opus daha verimli ama
-    // symphonia (rodio) opus çözemiyor.
-    // ⚠️ YouTube m4a'da yalnız İKİ kademe sunuyor (ölçüldü): itag 139 (~49k) ve
-    // 140 (~130k). ARASI YOK. Opus 51k/134k daha verimli ama symphonia (rodio)
-    // opus çözemiyor → kullanılamaz.
-    //   • "low"    → 139'u tercih et (kaynaktan, kayıpsız seçim)
-    //   • "medium" → 140 indirilir, ffmpeg ile 96k AAC'ye YENİDEN KODLANIR
-    //                (aşağıdaki remux adımı). Kaynakta 96k olmadığı için tek yol
-    //                bu; çift kodlama nedeniyle kalite native 96k'dan düşüktür.
-    //   • "high"   → 140, yeniden kodlama YOK (kopyalanır).
-    let fmt = if audio_quality() == "low" {
-        "bestaudio[ext=m4a][abr<=70]/bestaudio[abr<=70]/bestaudio[ext=m4a]/bestaudio/best"
-    } else {
-        "bestaudio[ext=m4a]/bestaudio/best[height<=480]/best"
-    };
-    let mut args: Vec<&str> = vec![
-        // /best fallback ŞART: eski/sınırlı yt-dlp (özellikle Windows sidecar)
-        // YouTube'un nsig/JS challenge'ını çözemeyince audio-only DASH formatları
-        // görünmez ve "Requested format is not available" hatası gelir. Bu durumda
-        // muxed 'best' (video+ses) indirilir ve ffmpeg ile sadece ses çıkarılır (-vn).
-        // height<=480: muxed'e düşülürse gereksiz büyük video inmesin (ses için yeter).
-        // NOT: player_client'ı 'android'e ZORLAMA — android yalnızca muxed
-        // format 18'i (96k, düşük kaliteli ses) verir. Default client (çerezsiz)
-        // yt-dlp'nin kendi JS çözücüsüyle audio-only 140'ı (128k m4a, kaliteli)
-        // verir; nsig için deno bile gerekmez. O yüzden default bırakılır.
-        // NOT: -N (paralel parça) KULLANMA — ses dosyaları küçük; paralel bağlantı
-        // + çok eşzamanlı indirme YouTube throttle'ına (HTTP 403/416) yol açıyordu.
-        // Tek bağlantı daha güvenilir.
-        "-f",
-        fmt,
-        "--no-playlist",
-        "--no-warnings",
-        "--no-part",
-        // Tek çağrı içindeki GEÇİCİ HTTP hatalarına (403/429 throttle) karşı
-        // yt-dlp'nin kendi yeniden denemeleri. Aynı format URL'sine tekrar
-        // vurur; asıl kurtarma app seviyesindeki taze-çıkarım döngüsündedir
-        // (aşağıda), bu ilk savunma hattı.
-        "--retries",
-        "3",
-        "--fragment-retries",
-        "3",
-    ];
-    // ffmpeg'i açıkça bildir (DASH m4a düzeltmesi için; Windows'ta şart).
-    if let Some(s) = ff_str.as_deref() {
-        args.push("--ffmpeg-location");
-        args.push(s);
-    }
-    args.extend(["-o", dl_tmpl_str, "--", &url]);
-
-    // ═══ KATMAN 0: ÖNCEDEN ÇÖZÜLMÜŞ ADRES (önbellek) — EN HIZLI YOL ═══
-    // Prefetch sırasında sıradaki şarkıların adresleri toplu çözülüp
-    // saklanıyor (bkz. prewarm_urls). Hazır adres varken daha yavaş yolları
-    // denemek anlamsız: bu yol yt-dlp de çalıştırmaz, InnerTube'un boşa 1 MB
-    // indirmesini de yaşamaz → şarkı doğrudan inmeye başlar.
-    let mut native_ok = false;
-    if let Some(src) = native_dl::cached_source(video_id) {
-        match native_dl::fetch_with_url(
-            cache_dir,
-            video_id,
-            &src.url,
-            &src.user_agent,
-            src.content_length,
-        ) {
-            Ok(_) => {
-                log::info!("önbellekteki adresle indirildi {video_id}");
-                native_ok = true;
-            }
-            Err(e) => {
-                log::info!(
-                    "önbellek adresi tutmadı {video_id}: {}",
-                    first_line(&e.to_string())
-                );
-                // Ölü adresi önbellekte BIRAKMA: bir sonraki denemede yine
-                // seçilip katmanları boşuna tüketirdi (ölçüldü: 15.6 sn).
-                native_dl::forget_url(video_id);
-                if let Some(pth) = find_src(cache_dir, video_id) {
-                    let _ = std::fs::remove_file(pth);
-                }
-            }
-        }
-    }
-
-    // ═══ KATMAN 1: RESONANCE YEREL İNDİRİCİ (yt-dlp ÇALIŞTIRILMADAN) ═══
-    // Başarılıysa yt-dlp süreci hiç başlamaz → şarkı başına ~1.5-3 sn tasarruf
-    // ve yt-dlp'nin bot/403 davranışına hiç maruz kalınmaz. Ölçümde bu yol
-    // bazı videolarda 1 MB'da kısıtlanıyor (PO Token yok) — o zaman sessizce
-    // katman 2'ye düşülür.
-    let low = audio_quality() == "low";
-    if !native_ok {
-        native_ok = match native_dl::fetch(cache_dir, video_id, low) {
-            Ok(_) => true,
-            Err(e) => {
-                log::info!(
-                    "yerel indirici olmadı {video_id}: {}",
-                    first_line(&e.to_string())
-                );
-                false
-            }
-        };
-    }
-
-    // ═══ KATMAN 2: URL'yi yt-dlp ÇÖZER, baytları YEREL İNDİRİCİ çeker ═══
-    // Duvar URL çözümünde (imza/nsig/PO Token → JS çalıştırma gerekir);
-    // çözülmüş URL'den indirmek serbest (ölçüldü). Böylece yt-dlp'nin kendi
-    // indirme katmanı ve onun 403/yarıda-kesilme davranışı devre dışı kalır.
-    if !native_ok {
-        for (name, extra, use_cookies) in NATIVE_URL_STRATEGIES {
-            if use_cookies && cookies.map(|c| c.is_empty()).unwrap_or(true) {
-                continue;
-            }
-            let ck = if use_cookies { cookies } else { None };
-            let Some((u, ua, len)) = resolve_url_with_ytdlp(&args, extra, ck) else {
-                continue;
-            };
-            native_dl::cache_url(video_id, &u, &ua, len);
-            // ⭐ Önce BORU HATTI: indirirken dönüştür (dönüştürme süresi kaybolur).
-            let piped = pipeline_to_aac(
-                cache_dir,
-                video_id,
-                native_dl::AudioSource {
-                    url: u.clone(),
-                    user_agent: ua.clone(),
-                    content_length: len,
-                    via: format!("yt-dlp:{name}"),
-                },
-            );
-            if let Some(p) = piped {
-                log::info!("boru hattı ({name}) ile hazır {video_id}");
-                return Ok(p);
-            }
-            match native_dl::fetch_with_url(cache_dir, video_id, &u, &ua, len) {
-                Ok(_) => {
-                    log::info!("yerel indirici + {name} URL ile kurtarıldı {video_id}");
-                    native_ok = true;
-                    break;
-                }
-                Err(e) => {
-                    log::info!(
-                        "yerel indirme ({name}) başarısız {video_id}: {}",
-                        first_line(&e.to_string())
-                    );
-                    if let Some(pth) = find_src(cache_dir, video_id) {
-                        let _ = std::fs::remove_file(pth);
-                    }
-                }
-            }
-        }
-    }
-
-    // ⭐⭐ KATMAN 3 — ÇOK YOLLU yt-dlp İNDİRME (v1.8.0).
-    //
-    // KÖK NEDEN: YouTube bot doğrulaması + PO Token zorunluluğu getirdi.
-    // Varsayılan istemci artık ya "Sign in to confirm you're not a bot" ya da
-    // bayt indirmede "HTTP 403 Forbidden" döndürüyor. Tek istemciye bağlı
-    // kalmak, kullanıcının gördüğü "şarkı indirilemedi"nin KÖK SEBEBİYDİ
-    // (v1.2.3'teki taze-çıkarım retry'ı bunu çözemez: aynı duvara 3 kez vurur).
-    //
-    // ÖLÇÜM (2026-08-19, uygulama logunda 403/bot veren 5 video):
-    //   default (android_vr) → 403 / bot                          ❌
-    //   tv                   → "Requested format is not available" ❌
-    //   ios                  → "Requested format is not available" ❌
-    //   web_embedded         → 4/4 indi, AUDIO-ONLY m4a (2.3–4.0 MB) ✅ EN İYİ
-    //   mweb                 → indi ama MUXED mp4 (11.4 MB = 3× veri) ✅
-    //   tv_simply            → indi ama MUXED mp4                     ✅
-    //
-    // ⚠️ "Kendi ham indiricimizi yazalım" ÇÖZÜM DEĞİL: bu duvarı aşan şey
-    // yt-dlp'nin imza/nsig JS çözücüsü ve istemci taklididir; elle yazılmış bir
-    // HTTP indirici aynı 403'ü alır ve YouTube her değişiklikte kırılır.
-    // Doğru çözüm YOL ÇEŞİTLİLİĞİ + taze çıkarımdır (aşağısı).
-    //
-    // Sıra: audio-only veren yol önce, muxed olanlar sonra (gereksiz video
-    // baytı inmesin), çerez en sonda (yavaş + bot moduna sokabilir).
-    // Katman 2'nin deneyeceği çözüm yolları (indirme YOK, yalnız URL).
-    const NATIVE_URL_STRATEGIES: [(&str, Option<&str>, bool); 3] = [
-        ("web_embedded", Some("youtube:player_client=web_embedded"), false),
-        ("default", None, false),
-        ("cookies", None, true),
-    ];
-
-    const STRATEGIES: [(&str, Option<&str>, bool); 5] = [
-        ("web_embedded", Some("youtube:player_client=web_embedded"), false),
-        ("default", None, false),
-        ("mweb", Some("youtube:player_client=mweb"), false),
-        ("tv_simply", Some("youtube:player_client=tv_simply"), false),
-        ("cookies", None, true),
-    ];
-
-    // ⭐ ÖĞRENEN SIRA: en son işe yarayan yol bir sonraki indirmede İLK denenir.
-    // YouTube'un hangi yolu kapattığı zamanla değişiyor; sabit sıra her seferinde
-    // ölü yola çarpıp saniyeler kaybettirirdi.
-    let start = native_dl::stored_strategy()
-        .unwrap_or_else(|| LAST_GOOD_STRATEGY.load(Ordering::Relaxed))
-        % STRATEGIES.len();
-    let mut out: Option<std::process::Output> = None;
-    let mut last_err = String::new();
-
-    'outer: for round in 0..2 {
-        if native_ok {
-            break;
-        }
-        for k in 0..STRATEGIES.len() {
-            let idx = (start + k) % STRATEGIES.len();
-            let (name, extra, use_cookies) = STRATEGIES[idx];
-            // Çerez yolu yalnız kullanıcı tarayıcı seçtiyse anlamlı.
-            if use_cookies && cookies.map(|c| c.is_empty()).unwrap_or(true) {
-                continue;
-            }
-            let mut a = args.clone();
-            if let Some(e) = extra {
-                a.insert(0, "--extractor-args");
-                a.insert(1, e);
-            }
-            // İndirme: 4 dakika. (Bilgi çağrılarının 120 sn'si burada yetmez;
-            // yavaş bağlantıda 4 MB'lık dosya daha uzun sürebilir.)
-            let o = run_yt_dlp_timeout(&a, if use_cookies { cookies } else { None }, 240)?;
-            if o.status.success() {
-                LAST_GOOD_STRATEGY.store(idx, Ordering::Relaxed);
-                // ⭐ Diske de yaz: bir sonraki AÇILIŞTA da ilk bu denensin.
-                // Yoksa her açılışta bu makinede çalışmayan yollar yeniden
-                // deneniyor ve ilk şarkılar boşuna geç başlıyordu.
-                native_dl::store_strategy(idx);
-                if k > 0 || round > 0 {
-                    log::info!("indirme kurtarıldı {video_id} — yol: {name}");
-                }
-                out = Some(o);
-                break 'outer;
-            }
-            let err = String::from_utf8_lossy(&o.stderr).into_owned();
-            // Kalıcı hata (silinmiş/özel/erişilemez): hiçbir yol kurtarmaz.
-            if is_permanent_error(&err) {
-                log::error!("kalıcı hata {video_id}: {}", err.trim());
-                anyhow::bail!("Bu video kullanılamıyor (kaldırılmış/özel/kısıtlı).");
-            }
-            log::info!("yol '{name}' başarısız ({video_id}): {}", first_line(&err));
-            last_err = err;
-            // Yarım kalan dosya sonraki yolu bozmasın (416 / "invalid data").
-            if let Some(p) = find_src(cache_dir, video_id) {
-                let _ = std::fs::remove_file(p);
-            }
-        }
-        // Tüm yollar tükendi: kısa bekleyip TAZE format URL'leriyle bir tur daha.
-        // (Ölçüldü: 403 veren video saniyeler sonra aynı argümanla iniyor.)
-        if round == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(1500));
-        }
-    }
-
-    // Her iki tur da tükendiyse: teşhis logu + vazgeç.
-    if out.is_none() && !native_ok {
-        log::error!("yt-dlp indirme hata {video_id}: {}", last_err.trim());
-        // Teşhis: YouTube hangi formatları sunuyor?
-        if let Ok(lf) = run_yt_dlp(&["-F", "--no-warnings", "--", &url], None) {
-            log::error!(
-                "mevcut formatlar {video_id}:\n{}",
-                String::from_utf8_lossy(&lf.stdout).trim()
-            );
-        }
-        anyhow::bail!("İndirme başarısız: {}", last_err.trim());
-    }
-
+/// m4a YENİDEN KODLAMADAN (`-c:a copy`) remux edilir (~0.1 sn); rodio'nun
+/// m4a/MP4 paniğini önler. Kaynak AAC değilse (opus/webm) transcode'a düşülür.
+fn convert_source(cache_dir: &Path, video_id: &str) -> anyhow::Result<PathBuf> {
     let src = find_src(cache_dir, video_id)
         .ok_or_else(|| anyhow::anyhow!("indirilen kaynak bulunamadı ({video_id})"))?;
     let target = cache_dir.join(format!("{video_id}.aac"));
@@ -2223,7 +1593,7 @@ pub fn ensure_audio(
                 // ffmpeg bulunamadı — kullanıcıya net söyle (yol bilgisiyle).
                 anyhow::bail!(
                     "ffmpeg bulunamadı/çalıştırılamadı ({e}). ffmpeg yolu: {:?}",
-                    ff.as_deref().map(|p| p.display().to_string())
+                    ffmpeg_path().map(|p| p.display().to_string())
                 );
             }
         }
@@ -2231,10 +1601,6 @@ pub fn ensure_audio(
 
     let _ = std::fs::remove_file(&src);
     if target.exists() {
-        log::info!(
-            "hazır {video_id}: {:.2} sn (indirme+dönüştürme)",
-            t_start.elapsed().as_secs_f32()
-        );
         Ok(target)
     } else {
         anyhow::bail!("ses dönüştürme başarısız ({video_id})");
@@ -2403,7 +1769,7 @@ mod input_guard_tests {
         for bad in ["", "../x", "a/b", "a\\b", "a.b", "/etc/passwd", "ğ"] {
             assert!(!is_valid_video_id(bad), "{bad}");
         }
-        assert!(ensure_audio(Path::new("/nonexistent"), "../../x", None).is_err());
+        assert!(ensure_audio(Path::new("/nonexistent"), "../../x", None, false).is_err());
     }
 
     #[test]

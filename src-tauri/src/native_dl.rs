@@ -32,7 +32,12 @@
 
 use anyhow::{anyhow, Result};
 use std::io::{Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+#[path = "dl_paths.rs"]
+pub mod paths;
 
 /// Parça boyutu. 1 MB ölçümde her istemcide kabul gördü; daha büyük istekler
 /// (tam dosya) kısıtlı URL'lerde doğrudan 403 alıyor.
@@ -44,6 +49,7 @@ const SINGLE_SHOT_MAX: u64 = 24 * 1024 * 1024;
 /// Parçalı moda düşüldüğünde eşzamanlı istek sayısı.
 const PARALLEL: usize = 4;
 
+#[derive(Clone)]
 pub struct AudioSource {
     pub url: String,
     pub user_agent: String,
@@ -58,11 +64,18 @@ fn tail(url: &str) -> String {
     url[n.saturating_sub(48)..].to_string()
 }
 
-fn http() -> Result<reqwest::blocking::Client> {
-    Ok(reqwest::blocking::Client::builder()
+/// İndirme için paylaşılan istemci: sağlık testi, indirme ve akış aynı bağlantıyı
+/// yeniden kullanır (her biri ayrı istemci kurunca TLS el sıkışması tekrarlanıyordu).
+fn http() -> Result<&'static reqwest::blocking::Client> {
+    static C: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    if let Some(c) = C.get() {
+        return Ok(c);
+    }
+    let c = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
         .connect_timeout(std::time::Duration::from_secs(15))
-        .build()?)
+        .build()?;
+    Ok(C.get_or_init(|| c))
 }
 
 struct Profile {
@@ -96,52 +109,11 @@ const PROFILES: [Profile; 2] = [
     },
 ];
 
-/// InnerTube player API'siyle ses URL'si çözmeyi dener (yt-dlp çalıştırmadan).
-///
-/// `prefer_low`: kullanıcı "düşük kalite" seçtiyse en düşük bit hızlı m4a.
-/// Katman 1'in üst üste kaç kez işe yaramadığı + ne zamana kadar askıda.
-/// ⚠️ NEDEN: InnerTube yolu PO Token yokken 1 MB indirip 403 alıyor. Her
-/// şarkıda bunu tekrarlamak boşa 1 MB veri + ~1 sn demek. Üst üste
-/// başarısızlıkta yol geçici olarak devre dışı bırakılır; süre dolunca
-/// yeniden denenir (YouTube tarafı değişebilir).
-static NATIVE_FAILS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-static NATIVE_SKIP_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-const NATIVE_FAIL_LIMIT: u32 = 3;
-const NATIVE_COOLDOWN_SECS: u64 = 30 * 60;
-
-fn now_secs() -> u64 {
+pub fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-/// Katman 1 şu an denenmeli mi?
-pub fn native_enabled() -> bool {
-    now_secs() >= NATIVE_SKIP_UNTIL.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-pub fn note_native_failure() {
-    let n = NATIVE_FAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    if n >= NATIVE_FAIL_LIMIT {
-        NATIVE_FAILS.store(0, std::sync::atomic::Ordering::Relaxed);
-        NATIVE_SKIP_UNTIL.store(
-            now_secs() + NATIVE_COOLDOWN_SECS,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        // Askıyı da KAYDET: bu makinede hiç çalışmayan katman, uygulama her
-        // açıldığında baştan denenip her şarkıda ~0.4 sn boşa harcıyordu.
-        mark_dirty();
-        log::info!(
-            "yerel çözüm {} dk askıya alındı (üst üste {} başarısızlık)",
-            NATIVE_COOLDOWN_SECS / 60,
-            NATIVE_FAIL_LIMIT
-        );
-    }
-}
-
-pub fn note_native_success() {
-    NATIVE_FAILS.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Arama için paylaşılan istemci: bağlantı (TCP+TLS ≈ 0.12 sn) sonraki aramalarda
@@ -273,6 +245,28 @@ pub fn search_innertube(query: &str) -> Result<serde_json::Value> {
     Ok(resp.json()?)
 }
 
+/// Bir ses biçiminin seçimde bakılan alanları.
+struct AudioFormat {
+    bitrate: u64,
+    channels: u64,
+    len: u64,
+    url: String,
+}
+
+/// En uygun biçim: önce iki kanallı (5.1'lik 258, sesin 3 katı veri ve
+/// kulaklıkta kazancı yok), sonra bit hızı. Yalnız çok kanallı varsa o kalır.
+fn pick_audio(formats: Vec<AudioFormat>, prefer_low: bool) -> Option<AudioFormat> {
+    formats.into_iter().min_by_key(|f| {
+        let rate = if prefer_low { f.bitrate } else { u64::MAX - f.bitrate };
+        (f.channels > 2, rate)
+    })
+}
+
+/// InnerTube player API'siyle ses URL'si çözmeyi dener (yt-dlp çalıştırmadan).
+///
+/// `prefer_low`: kullanıcı "düşük kalite" seçtiyse en düşük bit hızlı m4a.
+/// ⚠️ Bu yol PO Token yokken çoğu ağda yalnız ilk ~1 MB'ı veriyor; tutup
+/// tutmadığı `paths::INNERTUBE` hanesinde izlenir ve düşünce süreli atlanır.
 pub fn resolve_innertube(video_id: &str, prefer_low: bool) -> Result<AudioSource> {
     let c = http()?;
     let mut last = String::from("bilinmeyen hata");
@@ -324,14 +318,13 @@ pub fn resolve_innertube(video_id: &str, prefer_low: bool) -> Result<AudioSource
         let fmts = v["streamingData"]["adaptiveFormats"]
             .as_array()
             .unwrap_or(&empty);
-        let mut best: Option<(u64, u64, String)> = None; // (bitrate, len, url)
+        let mut usable = Vec::new();
         for f in fmts {
             let mime = f["mimeType"].as_str().unwrap_or("");
             if !mime.starts_with("audio/mp4") {
                 continue;
             }
             let Some(url) = f["url"].as_str() else { continue }; // şifreli → atla
-            let br = f["bitrate"].as_u64().unwrap_or(0);
             let len = f["contentLength"]
                 .as_str()
                 .and_then(|s| s.parse::<u64>().ok())
@@ -339,28 +332,24 @@ pub fn resolve_innertube(video_id: &str, prefer_low: bool) -> Result<AudioSource
             if len == 0 {
                 continue;
             }
-            let take = match &best {
-                None => true,
-                Some((bb, _, _)) => {
-                    if prefer_low {
-                        br < *bb
-                    } else {
-                        br > *bb
-                    }
-                }
-            };
-            if take {
-                best = Some((br, len, url.to_string()));
-                // itag'i ayrıca saklamak için aşağıda yeniden okunur.
-            }
+            usable.push(AudioFormat {
+                bitrate: f["bitrate"].as_u64().unwrap_or(0),
+                channels: f["audioChannels"].as_u64().unwrap_or(2),
+                len,
+                url: url.to_string(),
+            });
         }
 
-        if let Some((br, len, url)) = best {
-            log::info!("yerel çözüm başarılı {video_id} ({}, {} kbps)", p.name, br / 1000);
+        if let Some(best) = pick_audio(usable, prefer_low) {
+            log::debug!(
+                "yerel çözüm başarılı {video_id} ({}, {} kbps)",
+                p.name,
+                best.bitrate / 1000
+            );
             return Ok(AudioSource {
-                url,
+                url: best.url,
                 user_agent: p.user_agent.to_string(),
-                content_length: len,
+                content_length: best.len,
                 via: format!("innertube:{}", p.name),
             });
         }
@@ -392,19 +381,38 @@ struct PersistUrl {
 struct DlState {
     #[serde(default)]
     urls: std::collections::HashMap<String, PersistUrl>,
+    /// Yol sağlığı (dl_paths.rs). Eski dosyada yok → boş tablo.
     #[serde(default)]
+    paths: std::collections::HashMap<String, paths::PathStat>,
+    /// v1.9.10 ve öncesinin InnerTube askısı; yalnız OKUNUR (bkz. saved_paths).
+    /// Eski dosyadaki `last_good_strategy` ise bilerek yok sayılır: hangi yolun
+    /// neden öne geçtiğini söylemiyordu ve görüntülü yolu (mweb) kalıcılaştırmıştı.
+    #[serde(default, skip_serializing)]
     native_skip_until: u64,
-    #[serde(default)]
-    last_good_strategy: Option<usize>,
     #[serde(default)]
     web_version: Option<String>,
     #[serde(default)]
     web_version_at: u64,
 }
 
+impl DlState {
+    /// Kayıtlı yol tablosu; eski biçimdeki InnerTube askısını da taşır.
+    fn saved_paths(&self) -> std::collections::HashMap<String, paths::PathStat> {
+        let mut t = self.paths.clone();
+        if self.native_skip_until > 0 {
+            t.entry(paths::INNERTUBE.to_string())
+                .or_insert_with(|| paths::PathStat {
+                    streak: 3,
+                    until: self.native_skip_until,
+                    ..Default::default()
+                });
+        }
+        t
+    }
+}
+
 static STATE_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 static STATE_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static STORED_STRATEGY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
 
 fn state_path() -> Option<std::path::PathBuf> {
     STATE_DIR.get().map(|d| d.join("dl_state.json"))
@@ -438,6 +446,7 @@ fn load_state() {
     };
     let now = now_secs();
     let mut live = 0usize;
+    paths::restore(st.saved_paths());
     if let Ok(mut m) = url_cache().lock() {
         for (id, v) in st.urls {
             if v.exp > now + 30 {
@@ -453,12 +462,6 @@ fn load_state() {
                 );
             }
         }
-    }
-    if st.native_skip_until > now {
-        NATIVE_SKIP_UNTIL.store(st.native_skip_until, std::sync::atomic::Ordering::Relaxed);
-    }
-    if let Some(i) = st.last_good_strategy {
-        STORED_STRATEGY.store(i as i64, std::sync::atomic::Ordering::Relaxed);
     }
     if let Some(v) = st.web_version {
         if let Ok(mut g) = WEB_VERSION.lock() {
@@ -487,12 +490,11 @@ fn save_state() {
             }
         }
     }
-    let strat = STORED_STRATEGY.load(std::sync::atomic::Ordering::Relaxed);
     let wv = WEB_VERSION.lock().ok().and_then(|g| g.clone());
     let st = DlState {
         urls,
-        native_skip_until: NATIVE_SKIP_UNTIL.load(std::sync::atomic::Ordering::Relaxed),
-        last_good_strategy: if strat >= 0 { Some(strat as usize) } else { None },
+        paths: paths::snapshot(),
+        native_skip_until: 0,
         web_version: wv.as_ref().map(|(v, _)| v.clone()),
         web_version_at: wv.as_ref().map(|(_, t)| *t).unwrap_or(0),
     };
@@ -506,25 +508,6 @@ fn save_state() {
             let _ = replace_file(&tmp, &p);
         }
     }
-}
-
-/// Kaydedilmiş "en son işe yarayan indirme yolu" (ytdlp.rs okur).
-pub fn stored_strategy() -> Option<usize> {
-    let v = STORED_STRATEGY.load(std::sync::atomic::Ordering::Relaxed);
-    if v >= 0 {
-        Some(v as usize)
-    } else {
-        None
-    }
-}
-
-/// İşe yarayan yolu KAYDET — bir sonraki açılışta ilk o denenir.
-pub fn store_strategy(idx: usize) {
-    if stored_strategy() == Some(idx) {
-        return;
-    }
-    STORED_STRATEGY.store(idx as i64, std::sync::atomic::Ordering::Relaxed);
-    mark_dirty();
 }
 
 // ═══ URL ÖNBELLEĞİ ═══════════════════════════════════════════════════════
@@ -610,11 +593,6 @@ pub fn forget_url(video_id: &str) {
     mark_dirty();
 }
 
-pub fn cached_count() -> usize {
-    url_cache().lock().map(|m| m.len()).unwrap_or(0)
-}
-
-
 // ═══ İNDİRME SAĞLIĞI ═════════════════════════════════════════════════════
 // ⭐ AKILLI TAMPON: kaç şarkı önden indirileceği SABİT olmamalı. Hızlı ve
 // sorunsuz bir bağlantıda 5 şarkıyı önden indirmek boşuna disk+veri; yavaş
@@ -632,6 +610,7 @@ fn dl_stats() -> &'static std::sync::Mutex<Vec<DlSample>> {
     S.get_or_init(|| std::sync::Mutex::new(Vec::new()))
 }
 
+/// İndirme hızını/başarısını tampon hesabına yazar.
 fn note_download(bytes: u64, secs: f32, ok: bool) {
     if let Ok(mut v) = dl_stats().lock() {
         v.push(DlSample { bytes, secs, ok });
@@ -643,6 +622,36 @@ fn note_download(bytes: u64, secs: f32, ok: bool) {
         }
     }
 }
+
+/// Başarısız indirmeyi yaz. 403 BAĞLANTI sorunu değildir (adres reddedildi):
+/// sayılsaydı tek ölü adres, sağlam bağlantıda akışlı çalmayı kapatırdı.
+fn note_failed_download(bytes: u64, secs: f32, error: &anyhow::Error) {
+    if !error.to_string().contains("HTTP 403") {
+        note_download(bytes, secs, false);
+    }
+}
+
+/// Bağlantı indirirken çalmaya uygun mu? İndirme çalmadan HIZLI olmalı; yoksa
+/// okuyucu yazıcıya yetişir ve CIZIRTI duyulur. Tek kopma karar için az.
+pub fn link_allows_streaming() -> bool {
+    dl_stats().lock().map(|v| steady(&v)).unwrap_or(true)
+}
+
+fn steady(samples: &[DlSample]) -> bool {
+    let fails = samples.iter().filter(|s| !s.ok).count();
+    let speeds: Vec<f32> = samples
+        .iter()
+        .filter(|s| s.ok && s.secs > 0.01)
+        .map(|s| s.bytes as f32 / s.secs / 1_048_576.0)
+        .collect();
+    let dropping = fails >= 2 && fails * 4 > samples.len();
+    let slow = !speeds.is_empty()
+        && speeds.iter().sum::<f32>() / (speeds.len() as f32) < MIN_STREAM_MBPS;
+    !dropping && !slow
+}
+
+/// 128k'lik sesin ~30 katı. Ön tampon şartı (START_TIMEOUT) hızı ayrıca ölçer.
+const MIN_STREAM_MBPS: f32 = 0.5;
 
 /// (MB/sn, başarısızlık oranı, önerilen tampon şarkı sayısı)
 pub fn health() -> (f32, f32, u32) {
@@ -688,6 +697,30 @@ fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
         let _ = std::fs::remove_file(to);
     }
     std::fs::rename(from, to)
+}
+
+/// Dosyanın KESİN boyutu: adresteki `clen`, yoksa bir baytlık istekle sunucudan.
+/// yt-dlp'nin `filesize_approx` değeri tahmindir; parçalı indirme onunla ya eksik
+/// kalır ya da dosyanın sonunu aşan bir aralık ister.
+pub fn exact_length(url: &str, user_agent: &str) -> Option<u64> {
+    let from_url = url
+        .split(['?', '&'])
+        .find_map(|p| p.strip_prefix("clen=")?.parse::<u64>().ok());
+    if from_url.is_some() {
+        return from_url;
+    }
+    let r = http()
+        .ok()?
+        .get(url)
+        .header("User-Agent", user_agent)
+        .header("Range", "bytes=0-0")
+        .send()
+        .ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let range = r.headers().get("Content-Range")?.to_str().ok()?;
+    range.rsplit('/').next()?.parse().ok()
 }
 
 /// ⭐ ADRES SAĞLIK TESTİ — indirmeye başlamadan önce URL gerçekten tam mı?
@@ -858,7 +891,7 @@ pub fn download_ranged(src: &AudioSource, dest: &Path) -> Result<u64> {
             let handles: Vec<_> = ranges
                 .iter()
                 .map(|&(a, b)| {
-                    let cl = &c;
+                    let cl = c;
                     let src_ref = &src;
                     scope.spawn(move || fetch_chunk(cl, src_ref, a, b))
                 })
@@ -882,7 +915,7 @@ pub fn download_ranged(src: &AudioSource, dest: &Path) -> Result<u64> {
                 }
                 Err(e) => {
                     drop(f);
-                    note_download(have, t_dl.elapsed().as_secs_f32(), false);
+                    note_failed_download(have, t_dl.elapsed().as_secs_f32(), &e);
                     // Yarım dosya BIRAKILIR: aynı kaynakla sonraki deneme
                     // kaldığı yerden sürer (mühür bunu güvenli kılıyor).
                     return Err(anyhow!("{e} @ {have}"));
@@ -930,7 +963,8 @@ fn fetch_chunk(
                     return Err(anyhow!("parça indirilemedi ({err})"));
                 }
             }
-            Err(e) => err = e.to_string(),
+            // Adres imza ve IP taşıyor: günlüğe yazılmasın.
+            Err(e) => err = e.without_url().to_string(),
         }
         if attempt + 1 < CHUNK_TRIES {
             std::thread::sleep(std::time::Duration::from_millis(400 * (attempt as u64 + 1)));
@@ -960,7 +994,7 @@ fn fetch_chunk(
 // tarafından açık, Windows'ta taşıma başarısız olurdu).
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Çalmaya başlamadan önce beklenen en az çıktı (~6 sn @128k).
+/// Çalmaya başlamadan önce beklenen en az çıktı (~28 sn @128k).
 // ⭐ ÖN TAMPON. Eskiden 96 KB idi ≈ 128k'lik seste yalnız **6 saniye**.
 // İndirme 6 saniyeden uzun takılırsa (Windows'ta 403 retry'ları yüzünden sık)
 // okuyucu yazıcıya YETİŞİYOR; `GrowingFile::read` veri gelene kadar bekliyor ve
@@ -968,20 +1002,34 @@ fn fetch_chunk(
 // "ses kalitesi bok gibi" dediği tablonun teknik karşılığı bu.
 // 448 KB ≈ 28 saniyelik yastık; hızlı bağlantıda maliyeti ~0.15 sn.
 const MIN_START_BYTES: u64 = 448 * 1024;
-/// Bu süre içinde yeterli veri gelmezse progressive'den vazgeç.
-const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+/// Bu süre içinde ön tampon dolmazsa akışla başlanmaz, tam dosya beklenir.
+/// Aynı zamanda hız şartı: 448 KB / 8 sn, 128k'lik sesin ~3.5 katı hız demek.
+const START_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 60 } else { 8 });
+/// Akışın ilk isteği: ön tamponu dolduracak kadar. 1 MB'ın tamamını beklemek
+/// yavaş bağlantıda ilk sesi iki kat geciktirirdi.
+const FIRST_CHUNK: u64 = 512 * 1024;
 
+#[derive(Clone)]
 pub struct StreamHandle {
     /// Ses motorunun okuyacağı (büyüyen) ADTS dosyası.
-    pub path: std::path::PathBuf,
+    pub path: PathBuf,
     /// Yazım bitti mi? GrowingFile bunu görünce gerçek EOF döndürür.
-    pub done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub done: Arc<AtomicBool>,
     /// ⚠️ Akış YARIDA KESİLDİ mi? (indirme 403 aldı / bağlantı koptu)
     ///
     /// Bu ayrım kritik: eksik dosyanın sonuna gelen ses motoru bunu "şarkı
     /// bitti" sanıp SONRAKİ ŞARKIYA GEÇİYORDU — kullanıcının gördüğü
     /// "şarkılar 40-45. saniyede kendiliğinden atlıyor" davranışı buydu.
-    pub failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub failed: Arc<AtomicBool>,
+    error: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl StreamHandle {
+    /// İndirme koptuysa sebebi. `failed` doğruyken `None`: dönüştürme tutmadı.
+    pub fn download_error(&self) -> Option<String> {
+        self.error.lock().map(|e| e.clone()).unwrap_or(None)
+    }
 }
 
 /// Dosyayı BÜYÜRKEN okuyan reader. Sona gelince yazım bitene kadar bekler.
@@ -1012,7 +1060,7 @@ impl std::io::Read for GrowingFile {
             // Sona geldik. Yazım bittiyse GERÇEK EOF; bitmediyse veri bekle.
             // ⚠️ Bittiğinde bir kez daha okunuyor: yazıcı son bloğu tam bu
             // sırada yazmış olabilir (yarış durumu).
-            if self.done.load(std::sync::atomic::Ordering::Relaxed) {
+            if self.done.load(Ordering::SeqCst) {
                 return self.file.read(buf);
             }
             // Bekleme ses callback'ini bloklar; kısa tut ki kesinti duyulmasın.
@@ -1027,353 +1075,333 @@ impl std::io::Seek for GrowingFile {
     }
 }
 
-/// İndirmeyi ffmpeg'e boru ile bağlar; çalınabilir hâle gelince döner.
+/// İndirmeyi ffmpeg'e boru ile bağlar ve BEKLEMEDEN döner. Tamamlanınca
+/// çıktı `cached` adına kopyalanır (bir dahaki sefere anında çalınır).
 ///
 /// `ffmpeg_cmd`: çağıran taraf hazır bir Command verir (yol çözümü ve
 /// Windows'ta konsol penceresi bastırma ytdlp.rs'in işi).
-pub fn stream_to_adts(
+pub fn start_adts_writer(
     src: AudioSource,
-    dest: std::path::PathBuf,
+    dest: PathBuf,
+    cached: PathBuf,
     mut ffmpeg_cmd: std::process::Command,
 ) -> Result<StreamHandle> {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
-
     let _ = std::fs::remove_file(&dest);
     let mut child = ffmpeg_cmd
-        .args([
-            "-hide_banner",
-            "-v",
-            "error",
-            "-i",
-            "pipe:0",
-            "-vn",
-            "-c:a",
-            "copy",
-            "-f",
-            "adts",
-            "-y",
-            dest.to_str().unwrap_or_default(),
-        ])
+        .args(["-hide_banner", "-v", "error", "-i", "pipe:0", "-vn"])
+        .args(["-c:a", "copy", "-f", "adts", "-y"])
+        .arg(&dest)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()?;
-
     let mut stdin = child
         .stdin
         .take()
         .ok_or_else(|| anyhow!("ffmpeg borusu açılamadı"))?;
 
-    let done = Arc::new(AtomicBool::new(false));
-    let done_w = done.clone();
-    let failed = Arc::new(AtomicBool::new(false));
-    let failed_w = failed.clone();
-    let dest_w = dest.clone(); // thread kendi kopyasını alır
+    let handle = StreamHandle {
+        path: dest,
+        done: Arc::new(AtomicBool::new(false)),
+        failed: Arc::new(AtomicBool::new(false)),
+        error: Arc::default(),
+    };
+    let h = handle.clone();
 
     // İndirme + besleme thread'i.
     std::thread::spawn(move || {
-        let result = (|| -> Result<()> {
-            let c = http()?;
-            let mut have: u64 = 0;
-            while have < src.content_length {
-                let end = (have + CHUNK - 1).min(src.content_length - 1);
-                let bytes = fetch_chunk(&c, &src, have, end)?;
-                if bytes.is_empty() {
-                    anyhow::bail!("boş parça");
-                }
-                stdin.write_all(&bytes)?;
-                have += bytes.len() as u64;
-            }
-            stdin.flush()?;
-            Ok(())
-        })();
+        let t0 = std::time::Instant::now();
+        let mut have: u64 = 0;
+        let fed = feed_ranged(&src, &mut stdin, &mut have);
         // Boruyu kapat → ffmpeg çıktıyı sonlandırır.
         drop(stdin);
-        let ok = result.is_ok() && child.wait().map(|s| s.success()).unwrap_or(false);
-        if let Err(e) = &result {
-            log::warn!("akışlı indirme yarıda kaldı: {e}");
+        let converted = child.wait().map(|s| s.success()).unwrap_or(false);
+        match &fed {
+            Ok(()) => note_download(have, t0.elapsed().as_secs_f32(), true),
+            Err(e) => note_failed_download(have, t0.elapsed().as_secs_f32(), e),
         }
-        if !ok {
-            failed_w.store(true, Ordering::Relaxed);
-        }
-        // ⭐ Tamamlandıysa nihai ada KOPYALA → bir dahaki sefere normal
-        // (anında) yoldan çalınır. Taşıma değil: dosya hâlâ açık olabilir.
-        if ok {
-            if let Some(stem) = dest_w.file_name().and_then(|f| f.to_str()) {
-                if let Some(id) = stem.strip_suffix(".stream.aac") {
-                    let final_path = dest_w.with_file_name(format!("{id}.aac"));
-                    // ⚠️ Zaten varsa DOKUNMA: akış zaman aşımına uğrayıp normal
-                    // yola düşüldüyse aynı dosyayı `ensure_audio` da yazmış
-                    // olabilir ve ses motoru onu AÇMIŞ olabilir. Windows'ta
-                    // açık dosyanın üzerine kopyalamak başarısız olur.
-                    if final_path.exists() {
-                        log::debug!("akış çıktısı zaten önbellekte: {id}");
-                    } else if let Err(e) = std::fs::copy(&dest_w, &final_path) {
-                        log::warn!("akış dosyası önbelleğe alınamadı: {e}");
-                    }
-                }
+        if fed.is_ok() && converted && have == src.content_length {
+            keep_in_cache(&h.path, &cached);
+        } else {
+            if let (Err(e), Ok(mut slot)) = (fed, h.error.lock()) {
+                *slot = Some(format!("{e} @ {have}"));
             }
+            // ⚠️ `done`dan ÖNCE: ses motoru sona geldiğinde kopmayı görmeli,
+            // yoksa yarım dosyayı "şarkı bitti" sayar.
+            h.failed.store(true, Ordering::SeqCst);
         }
-        done_w.store(true, Ordering::Relaxed);
+        h.done.store(true, Ordering::SeqCst);
     });
+    Ok(handle)
+}
 
-    // Çalmaya yetecek kadar çıktı birikene kadar bekle.
+/// Kaynağı sırayla indirip `out`a yazar; `have` her parçada ilerler.
+/// Hata yalnız İNDİRMENİNKİDİR: ffmpeg boruyu kapattıysa sessizce durur
+/// (eksik `have` ve ffmpeg'in çıkış kodu bunu zaten söyler).
+fn feed_ranged(src: &AudioSource, out: &mut impl Write, have: &mut u64) -> Result<()> {
+    let c = http()?;
+    while *have < src.content_length {
+        let size = if *have == 0 { FIRST_CHUNK } else { CHUNK };
+        let end = (*have + size - 1).min(src.content_length - 1);
+        let bytes = fetch_chunk(c, src, *have, end)?;
+        if out.write_all(&bytes).is_err() {
+            break;
+        }
+        *have += bytes.len() as u64;
+    }
+    Ok(())
+}
+
+/// Tamamlanan akış dosyasını önbellek adına KOPYALAR (taşımaz: dosya ses
+/// motorunda açık olabilir, Windows'ta taşıma başarısız olurdu). Önce geçici
+/// ada: yarım kopya "önbellekte hazır" sanılmasın.
+///
+/// ⚠️ Hedef zaten varsa DOKUNMA: aynı şarkıyı normal yol da yazmış ve ses
+/// motoru AÇMIŞ olabilir; Windows'ta açık dosyanın üzerine yazılamaz.
+fn keep_in_cache(done: &Path, cached: &Path) {
+    if cached.exists() {
+        return;
+    }
+    let tmp = done.with_extension("copy.part");
+    let moved = std::fs::copy(done, &tmp).and_then(|_| std::fs::rename(&tmp, cached));
+    if let Err(e) = moved {
+        let _ = std::fs::remove_file(&tmp);
+        log::warn!("akış dosyası önbelleğe alınamadı: {e}");
+    }
+}
+
+/// Çalmaya yetecek kadar çıktı birikene kadar bekler.
+/// `false` = süre doldu ya da çıktı yok; yazım arkada SÜRER.
+pub fn wait_playable(h: &StreamHandle) -> bool {
+    let size = || std::fs::metadata(&h.path).map(|m| m.len()).unwrap_or(0);
     let t0 = std::time::Instant::now();
     loop {
-        let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
-        if size >= MIN_START_BYTES {
-            return Ok(StreamHandle {
-                path: dest,
-                done,
-                failed,
-            });
+        if size() >= MIN_START_BYTES {
+            return true;
         }
-        if done.load(Ordering::Relaxed) {
+        if h.done.load(Ordering::SeqCst) {
             // Yazım bitti: dosya küçük olsa da (kısa şarkı) çalınabilir.
-            if size > 0 {
-                return Ok(StreamHandle {
-                    path: dest,
-                    done,
-                    failed,
-                });
-            }
-            anyhow::bail!("akış başlatılamadı (çıktı yok)");
+            return !h.failed.load(Ordering::SeqCst) && size() > 0;
         }
         if t0.elapsed() > START_TIMEOUT {
-            anyhow::bail!("akış zaman aşımı");
+            return false;
         }
-        std::thread::sleep(std::time::Duration::from_millis(40));
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
-/// Tam yol: URL çöz + indir. Başarılıysa indirilen dosyanın yolunu döndürür.
-pub fn fetch(cache_dir: &Path, video_id: &str, prefer_low: bool) -> Result<std::path::PathBuf> {
-    if !native_enabled() {
-        return Err(anyhow!("yerel çözüm geçici olarak askıda"));
+/// Yazım bitene kadar bekler; dosya eksiksizse `true`.
+pub fn wait_finished(h: &StreamHandle) -> bool {
+    while !h.done.load(Ordering::SeqCst) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let src = resolve_innertube(video_id, prefer_low)?;
-    // ⭐ Boşa 1 MB indirme: adres kısıtlıysa ŞİMDİ anla (bkz. probe_url).
-    if !probe_url(&src) {
-        note_native_failure();
-        return Err(anyhow!("adres kısıtlı (sağlık testi)"));
-    }
+    !h.failed.load(Ordering::SeqCst)
+}
+
+/// Adresi verilen kaynağı `<id>.src.m4a` olarak indirir (sağlık testi çağıranda).
+pub fn download_source(cache_dir: &Path, video_id: &str, src: &AudioSource) -> Result<PathBuf> {
     let dest = cache_dir.join(format!("{video_id}.src.m4a"));
-    let n = match download_ranged(&src, &dest) {
-        Ok(n) => {
-            note_native_success();
-            n
-        }
-        Err(e) => {
-            note_native_failure();
-            // Mühür kalırsa bir sonraki (farklı kaynaklı) indirme onu yanlışlıkla
-            // "aynı kaynak" sanıp yarım dosyadan devam edebilir.
-            let _ = std::fs::remove_file(dest.with_extension("part.meta"));
-            return Err(e);
-        }
-    };
-    log::info!(
-        "yerel indirici tamam {video_id}: {} bayt ({})",
-        n,
-        src.via
-    );
+    let n = download_ranged(src, &dest)?;
+    log::debug!("yerel indirici tamam {video_id}: {n} bayt ({})", src.via);
     Ok(dest)
 }
 
-/// yt-dlp'nin ÇÖZDÜĞÜ URL'yi yerel indiriciyle çek (ikinci katman).
-/// URL çözümü yt-dlp'de kalır (imza/nsig/POT), baytları biz indiririz.
-pub fn fetch_with_url(
-    cache_dir: &Path,
-    video_id: &str,
-    url: &str,
-    user_agent: &str,
-    content_length: u64,
-) -> Result<std::path::PathBuf> {
-    let src = AudioSource {
-        url: url.to_string(),
-        user_agent: user_agent.to_string(),
-        content_length,
-        via: "yt-dlp-url".into(),
-    };
-    if !probe_url(&src) {
+/// Sağlık testi + indirme (teşhis paneli).
+pub fn fetch_source(cache_dir: &Path, video_id: &str, src: &AudioSource) -> Result<PathBuf> {
+    if !probe_url(src) {
         return Err(anyhow!("adres kısıtlı/eskimiş (sağlık testi)"));
     }
-    let dest = cache_dir.join(format!("{video_id}.src.m4a"));
-    let n = download_ranged(&src, &dest)?;
-    log::info!("yerel indirici (yt-dlp URL) tamam {video_id}: {n} bayt");
-    Ok(dest)
+    download_source(cache_dir, video_id, src)
+}
+
+/// Testler için Range destekli yerel dosya sunucusu (gerçek ağa çıkılmaz).
+#[cfg(test)]
+pub mod fake_server {
+    use std::io::{Read, Write};
+
+    /// `limit`: bu bayttan sonrasını isteyen 403 alır (kısıtlı YouTube adresi gibi).
+    pub fn serve(data: Vec<u8>, limit: Option<u64>) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let data = std::sync::Arc::new(data);
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let data = data.clone();
+                std::thread::spawn(move || answer(s, &data, limit));
+            }
+        });
+        format!("http://127.0.0.1:{port}/a?mime=audio/mp4")
+    }
+
+    fn answer(mut s: std::net::TcpStream, data: &[u8], limit: Option<u64>) {
+        let mut req = Vec::new();
+        let mut b = [0u8; 1024];
+        while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+            match s.read(&mut b) {
+                Ok(n) if n > 0 => req.extend_from_slice(&b[..n]),
+                _ => return,
+            }
+        }
+        let req = String::from_utf8_lossy(&req).to_lowercase();
+        let range = req.split("bytes=").nth(1).and_then(|r| r.lines().next()).unwrap_or("0-");
+        let (from, to) = range.trim().split_once('-').unwrap_or(("0", ""));
+        let from: usize = from.parse().unwrap_or(0);
+        let to = to.parse().unwrap_or(data.len() - 1).min(data.len() - 1);
+        if limit.is_some_and(|l| to as u64 >= l) {
+            let _ = s.write_all(
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            return;
+        }
+        let body = &data[from..=to];
+        let head = format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n\
+             Content-Range: bytes {from}-{to}/{}\r\nConnection: close\r\n\r\n",
+            body.len(),
+            data.len()
+        );
+        let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(body));
+    }
+
+    /// ~2.5 MB'lık gürültü m4a'sı. ffmpeg yoksa `None` (test atlanır).
+    pub fn noise_m4a(dir: &std::path::Path, mut ffmpeg: std::process::Command) -> Option<Vec<u8>> {
+        let out = dir.join("noise.m4a");
+        let made = ffmpeg
+            .args(["-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=150:a=0.2"])
+            .args(["-ac", "2", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-y"])
+            .arg(&out)
+            .status();
+        if !made.map(|s| s.success()).unwrap_or(false) {
+            eprintln!("ffmpeg yok, test atlandı");
+            return None;
+        }
+        std::fs::read(out).ok()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// SAĞLIK TESTİ regresyonu (ağ ister):
-    ///   cargo test --lib probe -- --ignored --nocapture
-    ///
-    /// InnerTube adresi PO Token olmadan yalnız ilk ~1 MB'ı veriyor; bu testin
-    /// yakaladığı şey, o adresi İNDİRMEDEN önce ayırt edebildiğimiz.
-    /// Ayrım kaybolursa akış yolu şarkının ortasında susar (v1.8.5 bug'ı).
-    #[test]
-    #[ignore]
-    fn probe_detects_restricted_url() {
-        let vid = "cuMuMnCRfqk";
-        let restricted = resolve_innertube(vid, false).expect("innertube adresi yok");
-        let ok_restricted = probe_url(&restricted);
-        println!("innertube adresi sağlıklı mı: {ok_restricted}");
+    use fake_server::{noise_m4a, serve};
 
-        // yt-dlp'nin çözdüğü adres kısıtsız olmalı.
-        let out = std::process::Command::new("yt-dlp")
-            .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
-            .args([
-                "--extractor-args",
-                "youtube:player_client=web_embedded",
-                "-j",
-                "-f",
-                "bestaudio[ext=m4a]/bestaudio/best",
-                "--no-playlist",
-                "--no-warnings",
-                "--",
-                vid,
-            ])
-            .output()
-            .expect("yt-dlp yok");
-        let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
-        let full = AudioSource {
-            url: v["url"].as_str().expect("url").to_string(),
-            user_agent: v["http_headers"]["User-Agent"]
-                .as_str()
-                .unwrap_or("Mozilla/5.0")
-                .to_string(),
-            content_length: v["filesize"]
-                .as_u64()
-                .or_else(|| v["filesize_approx"].as_u64())
-                .expect("boyut"),
-            via: "yt-dlp".into(),
-        };
-        let ok_full = probe_url(&full);
-        println!("yt-dlp adresi sağlıklı mı: {ok_full}");
-        assert!(ok_full, "kısıtsız adres sağlıksız göründü — test yanlış eler");
+    fn source(url: String, len: usize) -> AudioSource {
+        AudioSource {
+            url,
+            user_agent: "test".into(),
+            content_length: len as u64,
+            via: "default".into(),
+        }
     }
 
-    /// ⭐ KOPAN AKIŞ, BİTMİŞ AKIŞTAN AYIRT EDİLİYOR MU? (ağ ister)
-    ///   cargo test --lib broken_stream -- --ignored --nocapture
-    ///
-    /// Kullanıcının bildirdiği "şarkı 35-40. saniyede kendiliğinden atlıyor"
-    /// bug'ının kalbi: kısıtlı adres ~1 MB sonra 403 alıyor, dosya eksik
-    /// kalıyor ve ses motoru bunu "şarkı bitti" sanıyordu. `failed` bayrağı
-    /// bu iki durumu ayırt eder; ayrım kaybolursa bug geri gelir.
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("resonance-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn ffmpeg() -> std::process::Command {
+        let mut c = std::process::Command::new("ffmpeg");
+        c.env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");
+        c
+    }
+
+    /// Kısıtlı adres (ilk ~1 MB'tan sonra 403) indirmeden ÖNCE ayırt edilir;
+    /// ayrım kaybolursa akış şarkının ortasında susar (v1.8.5 bug'ı).
     #[test]
-    #[ignore]
-    fn broken_stream_is_marked_failed() {
-        let dir = std::env::temp_dir().join("resonance-broken-test");
-        let _ = std::fs::create_dir_all(&dir);
-        let vid = "cuMuMnCRfqk";
+    fn probe_tells_restricted_urls_apart() {
+        let data = vec![7u8; 3 * CHUNK as usize];
+        let len = data.len();
+        assert!(probe_url(&source(serve(data.clone(), None), len)));
+        assert!(!probe_url(&source(serve(data.clone(), Some(CHUNK + 50_000)), len)));
+        assert!(!probe_url(&source(serve(data, Some(0)), len)));
+    }
 
-        // Kısıtlı adres (InnerTube, PO Token yok) — sağlık testini BİLEREK
-        // atlıyoruz ki kopma senaryosu gerçekleşsin.
-        let src = resolve_innertube(vid, false).expect("innertube adresi yok");
-        assert!(!probe_url(&src), "adres kısıtlı değil — test anlamsız");
+    #[test]
+    fn exact_length_comes_from_the_url_or_the_server() {
+        assert_eq!(exact_length("https://x.test/v?a=1&clen=1234&b=2", "t"), Some(1234));
+        assert_eq!(exact_length(&serve(vec![1; 5000], None), "t"), Some(5000));
+        assert_eq!(exact_length(&serve(vec![1; 5000], Some(0)), "t"), None);
+    }
 
-        let dest = dir.join(format!("{vid}.stream.aac"));
-        let mut cmd = std::process::Command::new("ffmpeg");
-        cmd.env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");
-        let h = stream_to_adts(src, dest, cmd).expect("akış başlamalıydı");
+    #[test]
+    fn stereo_beats_a_higher_bitrate_surround_track() {
+        let f = |bitrate, channels| AudioFormat { bitrate, channels, len: 1, url: String::new() };
+        let all = || vec![f(48, 2), f(387, 6), f(130, 2)];
+        assert_eq!(pick_audio(all(), false).unwrap().bitrate, 130);
+        assert_eq!(pick_audio(all(), true).unwrap().bitrate, 48);
+        assert_eq!(pick_audio(vec![f(387, 6)], false).unwrap().bitrate, 387);
+        assert!(pick_audio(Vec::new(), false).is_none());
+    }
 
-        for _ in 0..600 {
-            if h.done.load(std::sync::atomic::Ordering::Relaxed) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let done = h.done.load(std::sync::atomic::Ordering::Relaxed);
-        let failed = h.failed.load(std::sync::atomic::Ordering::Relaxed);
-        println!("done={done} failed={failed}");
-        assert!(done, "akış bitmedi");
-        assert!(
-            failed,
-            "KOPAN akış 'başarılı' göründü → ses motoru bunu şarkı bitişi              sanar ve parçayı atlar (35-40 sn bug'ı)"
-        );
+    #[test]
+    fn one_dropped_download_does_not_disable_streaming() {
+        let s = |mb: u64, secs, ok| DlSample { bytes: mb * 1_048_576, secs, ok };
+        assert!(steady(&[]));
+        assert!(steady(&[s(1, 1.0, false), s(3, 1.0, true)]));
+        assert!(!steady(&[s(1, 1.0, false), s(1, 1.0, false), s(3, 1.0, true)]));
+        assert!(!steady(&[s(1, 4.0, true)]), "yavaş bağlantı");
+    }
+
+    /// Eski `dl_state.json` (v1.9.10) okunabilir; InnerTube askısı taşınır.
+    #[test]
+    fn old_state_file_is_still_readable() {
+        let old = r#"{"urls":{"abc":{"u":"https://x","ua":"y","len":5,"exp":9}},
+            "native_skip_until":777,"last_good_strategy":2,
+            "web_version":"2.20261222.00.00","web_version_at":1}"#;
+        let st: DlState = serde_json::from_str(old).unwrap();
+        assert_eq!(st.urls.len(), 1);
+        let paths = st.saved_paths();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[paths::INNERTUBE].until, 777);
+
+        // Yeni biçim gidip gelir ve eski alanı bir daha yazmaz.
+        let st = DlState { paths, ..Default::default() };
+        let json = serde_json::to_string(&st).unwrap();
+        assert!(!json.contains("native_skip_until"));
+        let back: DlState = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.saved_paths(), st.paths);
+        assert!(serde_json::from_str::<DlState>("{}").unwrap().saved_paths().is_empty());
+    }
+
+    /// İNDİRİRKEN ÇALMA uçtan uca, sahte yerel sunucuyla: yarım dosya ses
+    /// motorunun okuduğu gibi çözülür, bitince önbelleğe girer.
+    #[test]
+    fn stream_is_playable_before_it_is_complete() {
+        let dir = temp_dir("stream-ok");
+        let Some(data) = noise_m4a(&dir, ffmpeg()) else { return };
+        let len = data.len();
+        let (dest, cached) = (dir.join("x.0.stream.aac"), dir.join("x.aac"));
+        let h = start_adts_writer(
+            source(serve(data, None), len),
+            dest,
+            cached.clone(),
+            ffmpeg(),
+        )
+        .unwrap();
+        assert!(wait_playable(&h));
+        let reader = GrowingFile::open(&h.path, h.done.clone()).unwrap();
+        assert!(rodio::Decoder::new(std::io::BufReader::new(reader)).is_ok());
+        assert!(wait_finished(&h));
+        assert!(cached.exists() && h.download_error().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// İNDİRİRKEN ÇALMA uçtan uca testi (ağ + ffmpeg ister):
-    ///   cargo test --lib progressive -- --ignored --nocapture
-    ///
-    /// Doğruladığı şey sadece "dosya indi" değil, asıl kritik soru:
-    /// YARIM dosya rodio/symphonia ile ÇÖZÜLEBİLİYOR mu?
+    /// ⭐ KOPAN AKIŞ, BİTMİŞ AKIŞTAN AYIRT EDİLİR. Yoksa ses motoru yarım
+    /// dosyanın sonunu "şarkı bitti" sayıp sıradakine atlar (35-40 sn bug'ı).
     #[test]
-    #[ignore]
-    fn progressive_stream_plays() {
-        let dir = std::env::temp_dir().join("resonance-stream-test");
-        let _ = std::fs::create_dir_all(&dir);
-        let vid = "cuMuMnCRfqk";
-
-        // ⚠️ InnerTube adresi BİLEREK kullanılmıyor: 1 MB'da 403 alıyor ve
-        // akışta bu "şarkı ortasında sesin kesilmesi" demek (bu testin ilk
-        // çalıştırmasında tam olarak bu yakalandı). Gerçek akış yolu da
-        // yalnız yt-dlp'nin çözdüğü kısıtsız adresi kullanıyor.
-        let out = std::process::Command::new("yt-dlp")
-            .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
-            .args([
-                "--extractor-args",
-                "youtube:player_client=web_embedded",
-                "-j",
-                "-f",
-                "bestaudio[ext=m4a]/bestaudio/best",
-                "--no-playlist",
-                "--no-warnings",
-                "--",
-                vid,
-            ])
-            .output()
-            .expect("yt-dlp çalıştırılamadı");
-        let v: serde_json::Value =
-            serde_json::from_slice(&out.stdout).expect("yt-dlp JSON okunamadı");
-        let src = AudioSource {
-            url: v["url"].as_str().expect("url yok").to_string(),
-            user_agent: v["http_headers"]["User-Agent"]
-                .as_str()
-                .unwrap_or("Mozilla/5.0")
-                .to_string(),
-            content_length: v["filesize"]
-                .as_u64()
-                .or_else(|| v["filesize_approx"].as_u64())
-                .expect("boyut yok"),
-            via: "yt-dlp".into(),
-        };
-        println!("adres: {} ({} bayt)", src.via, src.content_length);
-
-        let dest = dir.join(format!("{vid}.stream.aac"));
-        let mut cmd = std::process::Command::new("ffmpeg");
-        cmd.env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");
-        let t0 = std::time::Instant::now();
-        let h = stream_to_adts(src, dest.clone(), cmd).expect("akış başlatılamadı");
-        let first = t0.elapsed().as_secs_f32();
-        let size_at_start = std::fs::metadata(&h.path).map(|m| m.len()).unwrap_or(0);
-        println!("ilk ses: {first:.2} sn, o anki dosya: {size_at_start} bayt");
-        assert!(size_at_start >= MIN_START_BYTES / 2, "çok az veri");
-
-        // ⭐ ASIL TEST: yarım dosyayı ses motorunun okuduğu gibi çöz.
-        let reader = GrowingFile::open(&h.path, h.done.clone()).expect("okuyucu");
-        let dec = rodio::Decoder::new(std::io::BufReader::new(reader));
-        assert!(dec.is_ok(), "yarım ADTS çözülemedi: {:?}", dec.err());
-        println!("çözümleme: TAMAM (yarım dosyadan)");
-
-        // Yazım bitene kadar bekle, sonra bütünlüğü kontrol et.
-        for _ in 0..600 {
-            if h.done.load(std::sync::atomic::Ordering::Relaxed) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let final_size = std::fs::metadata(&h.path).map(|m| m.len()).unwrap_or(0);
-        println!("bitti: {final_size} bayt, toplam {:.2} sn", t0.elapsed().as_secs_f32());
-        assert!(final_size > size_at_start, "dosya büyümedi");
-
-        // Tamamlanınca nihai ada kopyalanmalı (bir dahaki sefere anında çalsın).
-        let cached = dir.join(format!("{vid}.aac"));
-        assert!(cached.exists(), "önbelleğe kopyalanmadı");
+    fn broken_stream_is_marked_failed() {
+        let dir = temp_dir("stream-broken");
+        let Some(data) = noise_m4a(&dir, ffmpeg()) else { return };
+        let len = data.len();
+        let (dest, cached) = (dir.join("x.0.stream.aac"), dir.join("x.aac"));
+        let src = source(serve(data, Some(CHUNK)), len);
+        let h = start_adts_writer(src, dest, cached.clone(), ffmpeg()).unwrap();
+        assert!(!wait_finished(&h));
+        assert!(h.failed.load(Ordering::SeqCst));
+        assert!(h.download_error().unwrap().contains("403"));
+        assert!(!cached.exists(), "yarım dosya önbelleğe girdi");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
