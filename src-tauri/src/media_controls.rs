@@ -92,18 +92,56 @@ pub fn init(app: &AppHandle) {
     log::info!("medya oturumu kuruldu (OS medya tuşları + kilit ekranı)");
 }
 
-/// Çalan parçanın bilgisi — kilit ekranı / Control Center / Windows OSD'de görünür.
-#[tauri::command]
-pub fn media_set_metadata(title: String, artist: String, album: String, art_url: String) {
+fn set_metadata(title: &str, artist: &str, album: &str, cover: Option<&str>) {
     if let Some(c) = CONTROLS.lock().ok().as_mut().and_then(|g| g.as_mut()) {
         let _ = c.set_metadata(MediaMetadata {
-            title: Some(&title),
-            artist: Some(&artist),
-            album: if album.is_empty() { None } else { Some(&album) },
-            cover_url: if art_url.is_empty() { None } else { Some(&art_url) },
+            title: Some(title),
+            artist: Some(artist),
+            album: if album.is_empty() { None } else { Some(album) },
+            cover_url: cover,
             ..Default::default()
         });
     }
+}
+
+/// Çalan parçanın bilgisi — kilit ekranı / Control Center / Windows OSD'de görünür.
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub fn media_set_metadata(title: String, artist: String, album: String, art_url: String) {
+    set_metadata(&title, &artist, &album, Some(art_url.as_str()).filter(|u| !u.is_empty()));
+}
+
+/// Çalan parçanın bilgisi — kilit ekranı / Control Center'da görünür.
+///
+/// ⚠️ macOS'ta souvlaki'ye UZAK kapak adresi verilmez: resim yüklenemezse
+/// (çevrimdışı) boş işaretçiyi kontrolsüz kullanıyor. Ölçüldü: hata ayıklama
+/// derlemesi SIGABRT ile kapanıyor, yayın derlemesinde davranış tanımsız.
+/// Önce yalnız yazı gider, kapak diske inince dosya adresiyle eklenir.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn media_set_metadata(
+    app: AppHandle,
+    title: String,
+    artist: String,
+    album: String,
+    art_url: String,
+) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+    let mine = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    set_metadata(&title, &artist, &album, None);
+    if art_url.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let cover = crate::covers::local_path(&app, &art_url)
+            .and_then(|p| reqwest::Url::from_file_path(p).ok());
+        // Bu arada başka şarkıya geçildiyse eski kapak yazılmaz.
+        if let Some(url) = cover.filter(|_| GENERATION.load(Ordering::SeqCst) == mine) {
+            set_metadata(&title, &artist, &album, Some(url.as_str()));
+        }
+    });
 }
 
 /// Oynatma durumu — OS'un oynat/duraklat ikonunu doğru gösterir.

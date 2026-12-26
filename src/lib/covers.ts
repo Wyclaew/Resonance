@@ -25,14 +25,32 @@ function onImageError(e: Event): void {
   const found = local.get(url) ?? read(url);
   local.set(url, found);
   void found.then((blob) => {
-    if (blob && img.src === url) img.src = blob; // bu arada başka kapağa geçmediyse
+    if (img.src !== url) return; // bu arada başka kapağa geçti
+    if (blob) img.src = blob;
+    else img.dataset.missing = ""; // kırık resim simgesi yerine boş zemin (index.css)
   });
+}
+
+/** Ağ gelince gösterilemeyen kapaklar yeniden istenir. */
+function retryMissing(): void {
+  for (const img of document.querySelectorAll<HTMLImageElement>("img[data-missing]")) {
+    const url = img.src;
+    img.src = url;
+  }
 }
 
 export function installCoverFallback(): void {
   if (!isTauri()) return;
   // `error` kabarcıklanmaz → yakalama aşamasında dinlenir.
   document.addEventListener("error", onImageError, true);
+  document.addEventListener(
+    "load",
+    (e) => {
+      if (e.target instanceof HTMLImageElement) delete e.target.dataset.missing;
+    },
+    true,
+  );
+  window.addEventListener("online", retryMissing);
 }
 
 /** @param all liste indirilenlerin tamamı mı (gerisi diskten silinir) */
