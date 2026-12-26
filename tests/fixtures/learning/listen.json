@@ -1,0 +1,781 @@
+{
+ "learningVersion": 2,
+ "cases": [
+  {
+   "name": "bilerek geçildi",
+   "op": "exit",
+   "input": {
+    "reason": "next",
+    "positionMs": 5000,
+    "durationMs": 200000,
+    "sincePrevMs": null,
+    "isRec": true
+   },
+   "expected": {
+    "record": true,
+    "mood": true,
+    "skipped": true
+   }
+  },
+  {
+   "name": "geçildi, öneri değil",
+   "op": "exit",
+   "input": {
+    "reason": "next",
+    "positionMs": 5000,
+    "durationMs": 200000,
+    "sincePrevMs": null,
+    "isRec": false
+   },
+   "expected": {
+    "record": true,
+    "mood": false,
+    "skipped": false
+   }
+  },
+  {
+   "name": "sonuna kadar",
+   "op": "exit",
+   "input": {
+    "reason": "ended",
+    "positionMs": 200000,
+    "durationMs": 200000,
+    "sincePrevMs": null,
+    "isRec": true
+   },
+   "expected": {
+    "record": true,
+    "mood": true,
+    "skipped": false
+   }
+  },
+  {
+   "name": "önceki, kısa: gürültü",
+   "op": "exit",
+   "input": {
+    "reason": "prev",
+    "positionMs": 3000,
+    "durationMs": 200000,
+    "sincePrevMs": null,
+    "isRec": true
+   },
+   "expected": {
+    "record": false,
+    "mood": false,
+    "skipped": false
+   }
+  },
+  {
+   "name": "önceki, uzun: dinleme",
+   "op": "exit",
+   "input": {
+    "reason": "prev",
+    "positionMs": 90000,
+    "durationMs": 200000,
+    "sincePrevMs": null,
+    "isRec": true
+   },
+   "expected": {
+    "record": true,
+    "mood": true,
+    "skipped": false
+   }
+  },
+  {
+   "name": "atlama sınırı 10 sn",
+   "op": "exit",
+   "input": {
+    "reason": "jump",
+    "positionMs": 10000,
+    "durationMs": 200000,
+    "sincePrevMs": null,
+    "isRec": true
+   },
+   "expected": {
+    "record": true,
+    "mood": true,
+    "skipped": false
+   }
+  },
+  {
+   "name": "düzeltme penceresi içinde",
+   "op": "exit",
+   "input": {
+    "reason": "next",
+    "positionMs": 5000,
+    "durationMs": 200000,
+    "sincePrevMs": 7999,
+    "isRec": true
+   },
+   "expected": {
+    "record": false,
+    "mood": false,
+    "skipped": false
+   }
+  },
+  {
+   "name": "düzeltme penceresi bitti",
+   "op": "exit",
+   "input": {
+    "reason": "next",
+    "positionMs": 5000,
+    "durationMs": 200000,
+    "sincePrevMs": 8000,
+    "isRec": true
+   },
+   "expected": {
+    "record": true,
+    "mood": true,
+    "skipped": true
+   }
+  },
+  {
+   "name": "hiç yüklenmedi",
+   "op": "exit",
+   "input": {
+    "reason": "next",
+    "positionMs": 0,
+    "durationMs": 200000,
+    "sincePrevMs": null,
+    "isRec": true
+   },
+   "expected": {
+    "record": false,
+    "mood": false,
+    "skipped": false
+   }
+  },
+  {
+   "name": "hata, süresiz ve konumsuz",
+   "op": "exit",
+   "input": {
+    "reason": "error",
+    "positionMs": 0,
+    "durationMs": 0,
+    "sincePrevMs": null,
+    "isRec": true
+   },
+   "expected": {
+    "record": false,
+    "mood": false,
+    "skipped": false
+   }
+  },
+  {
+   "name": "hata, süresiz",
+   "op": "exit",
+   "input": {
+    "reason": "error",
+    "positionMs": 4000,
+    "durationMs": 0,
+    "sincePrevMs": null,
+    "isRec": true
+   },
+   "expected": {
+    "record": false,
+    "mood": false,
+    "skipped": false
+   }
+  },
+  {
+   "name": "hata, yarıdan az",
+   "op": "exit",
+   "input": {
+    "reason": "error",
+    "positionMs": 99999,
+    "durationMs": 200000,
+    "sincePrevMs": null,
+    "isRec": true
+   },
+   "expected": {
+    "record": false,
+    "mood": false,
+    "skipped": false
+   }
+  },
+  {
+   "name": "hata, yarıdan çok",
+   "op": "exit",
+   "input": {
+    "reason": "error",
+    "positionMs": 100000,
+    "durationMs": 200000,
+    "sincePrevMs": null,
+    "isRec": true
+   },
+   "expected": {
+    "record": true,
+    "mood": false,
+    "skipped": false
+   }
+  },
+  {
+   "name": "kısa parçada geçme eşiği",
+   "op": "exit",
+   "input": {
+    "reason": "next",
+    "positionMs": 9000,
+    "durationMs": 30000,
+    "sincePrevMs": null,
+    "isRec": true
+   },
+   "expected": {
+    "record": true,
+    "mood": true,
+    "skipped": false
+   }
+  },
+  {
+   "name": "süre bilinmiyor",
+   "op": "exit",
+   "input": {
+    "reason": "next",
+    "positionMs": 50000,
+    "durationMs": 0,
+    "sincePrevMs": null,
+    "isRec": true
+   },
+   "expected": {
+    "record": true,
+    "mood": false,
+    "skipped": false
+   }
+  },
+  {
+   "name": "bağlam 0000",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": false,
+    "isolatedList": false,
+    "virtualList": false,
+    "isRec": false
+   },
+   "expected": null
+  },
+  {
+   "name": "bağlam 0001",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": false,
+    "isolatedList": false,
+    "virtualList": false,
+    "isRec": true
+   },
+   "expected": null
+  },
+  {
+   "name": "bağlam 0010",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": false,
+    "isolatedList": false,
+    "virtualList": true,
+    "isRec": false
+   },
+   "expected": "list"
+  },
+  {
+   "name": "bağlam 0011",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": false,
+    "isolatedList": false,
+    "virtualList": true,
+    "isRec": true
+   },
+   "expected": null
+  },
+  {
+   "name": "bağlam 0100",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": false,
+    "isolatedList": true,
+    "virtualList": false,
+    "isRec": false
+   },
+   "expected": "filter"
+  },
+  {
+   "name": "bağlam 0101",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": false,
+    "isolatedList": true,
+    "virtualList": false,
+    "isRec": true
+   },
+   "expected": "filter"
+  },
+  {
+   "name": "bağlam 0110",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": false,
+    "isolatedList": true,
+    "virtualList": true,
+    "isRec": false
+   },
+   "expected": "filter"
+  },
+  {
+   "name": "bağlam 0111",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": false,
+    "isolatedList": true,
+    "virtualList": true,
+    "isRec": true
+   },
+   "expected": "filter"
+  },
+  {
+   "name": "bağlam 1000",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": true,
+    "isolatedList": false,
+    "virtualList": false,
+    "isRec": false
+   },
+   "expected": "filter"
+  },
+  {
+   "name": "bağlam 1001",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": true,
+    "isolatedList": false,
+    "virtualList": false,
+    "isRec": true
+   },
+   "expected": "filter"
+  },
+  {
+   "name": "bağlam 1010",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": true,
+    "isolatedList": false,
+    "virtualList": true,
+    "isRec": false
+   },
+   "expected": "filter"
+  },
+  {
+   "name": "bağlam 1011",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": true,
+    "isolatedList": false,
+    "virtualList": true,
+    "isRec": true
+   },
+   "expected": "filter"
+  },
+  {
+   "name": "bağlam 1100",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": true,
+    "isolatedList": true,
+    "virtualList": false,
+    "isRec": false
+   },
+   "expected": "filter"
+  },
+  {
+   "name": "bağlam 1101",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": true,
+    "isolatedList": true,
+    "virtualList": false,
+    "isRec": true
+   },
+   "expected": "filter"
+  },
+  {
+   "name": "bağlam 1110",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": true,
+    "isolatedList": true,
+    "virtualList": true,
+    "isRec": false
+   },
+   "expected": "filter"
+  },
+  {
+   "name": "bağlam 1111",
+   "op": "context",
+   "input": {
+    "filteredDiscovery": true,
+    "isolatedList": true,
+    "virtualList": true,
+    "isRec": true
+   },
+   "expected": "filter"
+  },
+  {
+   "name": "öneri tamamlandı",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 200000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": null,
+    "playlist_id": null,
+    "is_rec": 1,
+    "was_rec": null,
+    "in_list": null,
+    "style_json": null
+   },
+   "expected": {
+    "weight": 1,
+    "signal": 0.4
+   }
+  },
+  {
+   "name": "öneri geçildi",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 2000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": null,
+    "playlist_id": null,
+    "is_rec": 1,
+    "was_rec": null,
+    "in_list": null,
+    "style_json": null
+   },
+   "expected": {
+    "weight": 1,
+    "signal": -0.35
+   }
+  },
+  {
+   "name": "kendi listesi: sayılmaz",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 200000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": null,
+    "playlist_id": "p",
+    "is_rec": 0,
+    "was_rec": null,
+    "in_list": null,
+    "style_json": null
+   },
+   "expected": {
+    "weight": 0,
+    "signal": 0.4
+   }
+  },
+  {
+   "name": "sanal liste: sayılmaz",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 200000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": "list",
+    "playlist_id": null,
+    "is_rec": 0,
+    "was_rec": null,
+    "in_list": null,
+    "style_json": null
+   },
+   "expected": {
+    "weight": 0,
+    "signal": 0.4
+   }
+  },
+  {
+   "name": "arayıp çaldı",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 200000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": null,
+    "playlist_id": null,
+    "is_rec": 0,
+    "was_rec": null,
+    "in_list": null,
+    "style_json": null
+   },
+   "expected": {
+    "weight": 1,
+    "signal": 0.4
+   }
+  },
+  {
+   "name": "filtreli Keşfet",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 200000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": "filter",
+    "playlist_id": null,
+    "is_rec": 1,
+    "was_rec": null,
+    "in_list": null,
+    "style_json": null
+   },
+   "expected": {
+    "weight": 0.2,
+    "signal": 0.4
+   }
+  },
+  {
+   "name": "listede öneri",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 200000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": "filter",
+    "playlist_id": "p",
+    "is_rec": 1,
+    "was_rec": null,
+    "in_list": null,
+    "style_json": null
+   },
+   "expected": {
+    "weight": 1,
+    "signal": 0.4
+   }
+  },
+  {
+   "name": "tarzlı listede öneri tuttu",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 200000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": null,
+    "playlist_id": "p",
+    "is_rec": 1,
+    "was_rec": null,
+    "in_list": null,
+    "style_json": "{\"filters\":[\"calm\"],\"styles\":[],\"isolate\":true}"
+   },
+   "expected": {
+    "weight": 0.5,
+    "signal": 0.4
+   }
+  },
+  {
+   "name": "tarzlı listede öneri geçildi",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 10000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": null,
+    "playlist_id": "p",
+    "is_rec": 1,
+    "was_rec": null,
+    "in_list": null,
+    "style_json": "{\"filters\":[\"calm\"],\"styles\":[],\"isolate\":true}"
+   },
+   "expected": {
+    "weight": 0,
+    "signal": -0.25
+   }
+  },
+  {
+   "name": "tarzlı ama yalıtılmamış",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 10000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": null,
+    "playlist_id": "p",
+    "is_rec": 1,
+    "was_rec": null,
+    "in_list": null,
+    "style_json": "{\"filters\":[\"calm\"],\"styles\":[],\"isolate\":false}"
+   },
+   "expected": {
+    "weight": 1,
+    "signal": -0.25
+   }
+  },
+  {
+   "name": "eski satır: önerilmişti",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 200000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": null,
+    "playlist_id": null,
+    "is_rec": null,
+    "was_rec": 1,
+    "in_list": 1,
+    "style_json": null
+   },
+   "expected": {
+    "weight": 1,
+    "signal": 0.4
+   }
+  },
+  {
+   "name": "eski satır: listede",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 200000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": null,
+    "playlist_id": null,
+    "is_rec": null,
+    "was_rec": 0,
+    "in_list": 1,
+    "style_json": null
+   },
+   "expected": {
+    "weight": 0,
+    "signal": 0.4
+   }
+  },
+  {
+   "name": "eski satır: serbest",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 200000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": null,
+    "playlist_id": null,
+    "is_rec": null,
+    "was_rec": 0,
+    "in_list": 0,
+    "style_json": null
+   },
+   "expected": {
+    "weight": 1,
+    "signal": 0.4
+   }
+  },
+  {
+   "name": "yarım dinleme",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 100000,
+    "duration_ms": 200000,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": null,
+    "playlist_id": null,
+    "is_rec": 1,
+    "was_rec": null,
+    "in_list": null,
+    "style_json": null
+   },
+   "expected": {
+    "weight": 1,
+    "signal": 0.15
+   }
+  },
+  {
+   "name": "süre bilinmiyor",
+   "op": "playWeight",
+   "input": {
+    "track_id": "w",
+    "title": "Song w",
+    "artist": "W",
+    "ms_played": 200000,
+    "duration_ms": 0,
+    "played_at": 1768329000000,
+    "hour": 21,
+    "dow": 2,
+    "context": null,
+    "playlist_id": null,
+    "is_rec": 1,
+    "was_rec": null,
+    "in_list": null,
+    "style_json": null
+   },
+   "expected": {
+    "weight": 1,
+    "signal": -0.25
+   }
+  }
+ ]
+}

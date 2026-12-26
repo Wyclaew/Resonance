@@ -1,0 +1,459 @@
+{
+ "learningVersion": 2,
+ "cases": [
+  {
+   "name": "listenin kendi geçmişi",
+   "op": "list",
+   "input": {
+    "history": {
+     "now": 1768415400000,
+     "members": [
+      {
+       "title": "Gece Işığı",
+       "artist": "Alder",
+       "duration_ms": 180000
+      },
+      {
+       "title": "Song m2",
+       "artist": "Birch",
+       "duration_ms": 210000
+      },
+      {
+       "title": "Song m3",
+       "artist": "Birch",
+       "duration_ms": 0
+      }
+     ],
+     "plays": [
+      {
+       "track_id": "x1",
+       "title": "Song x1",
+       "artist": "Cedar",
+       "duration_ms": 200000,
+       "ms_played": 200000,
+       "played_at": 1768329000000
+      },
+      {
+       "track_id": "x1",
+       "title": "Song x1",
+       "artist": "Cedar",
+       "duration_ms": 200000,
+       "ms_played": 200000,
+       "played_at": 1751135400000
+      },
+      {
+       "track_id": "x2",
+       "title": "Song x2",
+       "artist": "Dogwood",
+       "duration_ms": 200000,
+       "ms_played": 2000,
+       "played_at": 1768242600000
+      },
+      {
+       "track_id": "x2",
+       "title": "Song x2",
+       "artist": "Dogwood",
+       "duration_ms": 200000,
+       "ms_played": 4000,
+       "played_at": 1768156200000
+      },
+      {
+       "track_id": "x3",
+       "title": "Song x3",
+       "artist": "Dogwood",
+       "duration_ms": 200000,
+       "ms_played": 20000,
+       "played_at": 1768069800000
+      },
+      {
+       "track_id": "x4",
+       "title": "Song x4",
+       "artist": "Elm",
+       "duration_ms": 200000,
+       "ms_played": 100000,
+       "played_at": 1767983400000
+      },
+      {
+       "track_id": "x5",
+       "title": "Fir - Yağmur",
+       "artist": "Label",
+       "duration_ms": 200000,
+       "ms_played": 200000,
+       "played_at": 1767983400000
+      }
+     ],
+     "votes": [
+      {
+       "value": 1,
+       "created_at": 1768329000000,
+       "title": "Song x1",
+       "artist": "Cedar"
+      },
+      {
+       "value": -1,
+       "created_at": 1768329000000,
+       "title": "Song m2",
+       "artist": "Birch"
+      }
+     ]
+    },
+    "candidates": [
+     {
+      "id": "c1",
+      "title": "Song c1",
+      "artist": "Cedar",
+      "durationMs": 200000
+     },
+     {
+      "id": "c2",
+      "title": "Song c2",
+      "artist": "Dogwood",
+      "durationMs": 200000
+     },
+     {
+      "id": "c3",
+      "title": "Gün Işığı",
+      "artist": "Alder",
+      "durationMs": 200000
+     },
+     {
+      "id": "c4",
+      "title": "Ночь",
+      "artist": "Kauri",
+      "durationMs": 200000
+     },
+     {
+      "id": "c5",
+      "title": "Song c5",
+      "artist": "Larch",
+      "durationMs": 480000
+     },
+     {
+      "id": "c6",
+      "title": "Song c6",
+      "artist": "Fir",
+      "durationMs": 200000
+     },
+     {
+      "id": "c7",
+      "title": "Fir - Kar",
+      "artist": "Label",
+      "durationMs": 200000
+     }
+    ],
+    "seed": "l1"
+   },
+   "expected": {
+    "taste": {
+     "artists": {
+      "alder": 0.25,
+      "birch": -1.4923131744411504,
+      "cedar": 3.4514071178053705,
+      "dogwood": -2.965556719550271,
+      "elm": 0.2942790263006745,
+      "fir": 0.980930087668915
+     },
+     "skippedTracks": [
+      "x2"
+     ],
+     "scripts": {
+      "latin": 0.6666666666666666,
+      "tr": 0.3333333333333333
+     },
+     "medianDurationMs": 200000
+    },
+    "fits": {
+     "c1": 3.625655860244816,
+     "c2": 0.38369698319369777,
+     "c3": 0.7276281762953012,
+     "c4": 0.25,
+     "c5": 0.5416666666666666,
+     "c6": 1.5270965279598498,
+     "c7": 1.5270965279598498
+    },
+    "order": [
+     "c5",
+     "c4",
+     "c1",
+     "c7",
+     "c6",
+     "c2",
+     "c3"
+    ]
+   }
+  },
+  {
+   "name": "eski telefon sayacı başlangıç puanı olur",
+   "op": "list",
+   "input": {
+    "history": {
+     "now": 1768415400000,
+     "members": [
+      {
+       "title": "Gece Işığı",
+       "artist": "Alder",
+       "duration_ms": 180000
+      },
+      {
+       "title": "Song m2",
+       "artist": "Birch",
+       "duration_ms": 210000
+      },
+      {
+       "title": "Song m3",
+       "artist": "Birch",
+       "duration_ms": 0
+      }
+     ],
+     "plays": [
+      {
+       "track_id": "x1",
+       "title": "Song x1",
+       "artist": "Cedar",
+       "duration_ms": 200000,
+       "ms_played": 200000,
+       "played_at": 1768329000000
+      },
+      {
+       "track_id": "x1",
+       "title": "Song x1",
+       "artist": "Cedar",
+       "duration_ms": 200000,
+       "ms_played": 200000,
+       "played_at": 1751135400000
+      },
+      {
+       "track_id": "x2",
+       "title": "Song x2",
+       "artist": "Dogwood",
+       "duration_ms": 200000,
+       "ms_played": 2000,
+       "played_at": 1768242600000
+      },
+      {
+       "track_id": "x2",
+       "title": "Song x2",
+       "artist": "Dogwood",
+       "duration_ms": 200000,
+       "ms_played": 4000,
+       "played_at": 1768156200000
+      },
+      {
+       "track_id": "x3",
+       "title": "Song x3",
+       "artist": "Dogwood",
+       "duration_ms": 200000,
+       "ms_played": 20000,
+       "played_at": 1768069800000
+      },
+      {
+       "track_id": "x4",
+       "title": "Song x4",
+       "artist": "Elm",
+       "duration_ms": 200000,
+       "ms_played": 100000,
+       "played_at": 1767983400000
+      },
+      {
+       "track_id": "x5",
+       "title": "Fir - Yağmur",
+       "artist": "Label",
+       "duration_ms": 200000,
+       "ms_played": 200000,
+       "played_at": 1767983400000
+      }
+     ],
+     "votes": [
+      {
+       "value": 1,
+       "created_at": 1768329000000,
+       "title": "Song x1",
+       "artist": "Cedar"
+      },
+      {
+       "value": -1,
+       "created_at": 1768329000000,
+       "title": "Song m2",
+       "artist": "Birch"
+      }
+     ],
+     "prior": {
+      "at": 1752863400000,
+      "artists": {
+       "Kauri": 5,
+       "Cedar ": 4,
+       "Dogwood": -5
+      }
+     }
+    },
+    "candidates": [
+     {
+      "id": "c1",
+      "title": "Song c1",
+      "artist": "Cedar",
+      "durationMs": 200000
+     },
+     {
+      "id": "c2",
+      "title": "Song c2",
+      "artist": "Dogwood",
+      "durationMs": 200000
+     },
+     {
+      "id": "c3",
+      "title": "Gün Işığı",
+      "artist": "Alder",
+      "durationMs": 200000
+     },
+     {
+      "id": "c4",
+      "title": "Ночь",
+      "artist": "Kauri",
+      "durationMs": 200000
+     },
+     {
+      "id": "c5",
+      "title": "Song c5",
+      "artist": "Larch",
+      "durationMs": 480000
+     },
+     {
+      "id": "c6",
+      "title": "Song c6",
+      "artist": "Fir",
+      "durationMs": 200000
+     },
+     {
+      "id": "c7",
+      "title": "Fir - Kar",
+      "artist": "Label",
+      "durationMs": 200000
+     }
+    ],
+    "seed": "l1"
+   },
+   "expected": {
+    "taste": {
+     "artists": {
+      "alder": 0.25,
+      "birch": -1.4923131744411504,
+      "cedar": 5.4514071178053705,
+      "dogwood": -5.465556719550271,
+      "elm": 0.2942790263006745,
+      "fir": 0.980930087668915,
+      "kauri": 2.5
+     },
+     "skippedTracks": [
+      "x2"
+     ],
+     "scripts": {
+      "latin": 0.6666666666666666,
+      "tr": 0.3333333333333333
+     },
+     "medianDurationMs": 200000
+    },
+    "fits": {
+     "c1": 7.301174304924197,
+     "c2": 0.1599486993586755,
+     "c3": 0.7276281762953012,
+     "c4": 0.5997188234917745,
+     "c5": 0.5416666666666666,
+     "c6": 1.5270965279598498,
+     "c7": 1.5270965279598498
+    },
+    "order": [
+     "c5",
+     "c4",
+     "c1",
+     "c7",
+     "c6",
+     "c3",
+     "c2"
+    ]
+   }
+  },
+  {
+   "name": "boş liste",
+   "op": "list",
+   "input": {
+    "history": {
+     "now": 1768415400000,
+     "members": [],
+     "plays": [],
+     "votes": []
+    },
+    "candidates": [
+     {
+      "id": "c1",
+      "title": "Song c1",
+      "artist": "Cedar",
+      "durationMs": 200000
+     },
+     {
+      "id": "c2",
+      "title": "Song c2",
+      "artist": "Dogwood",
+      "durationMs": 200000
+     },
+     {
+      "id": "c3",
+      "title": "Gün Işığı",
+      "artist": "Alder",
+      "durationMs": 200000
+     },
+     {
+      "id": "c4",
+      "title": "Ночь",
+      "artist": "Kauri",
+      "durationMs": 200000
+     },
+     {
+      "id": "c5",
+      "title": "Song c5",
+      "artist": "Larch",
+      "durationMs": 480000
+     },
+     {
+      "id": "c6",
+      "title": "Song c6",
+      "artist": "Fir",
+      "durationMs": 200000
+     },
+     {
+      "id": "c7",
+      "title": "Fir - Kar",
+      "artist": "Label",
+      "durationMs": 200000
+     }
+    ],
+    "seed": "l1"
+   },
+   "expected": {
+    "taste": {
+     "artists": {},
+     "skippedTracks": [],
+     "scripts": {},
+     "medianDurationMs": 0
+    },
+    "fits": {
+     "c1": 1,
+     "c2": 1,
+     "c3": 1,
+     "c4": 1,
+     "c5": 1,
+     "c6": 1,
+     "c7": 1
+    },
+    "order": [
+     "c5",
+     "c4",
+     "c7",
+     "c2",
+     "c6",
+     "c1",
+     "c3"
+    ]
+   }
+  }
+ ]
+}

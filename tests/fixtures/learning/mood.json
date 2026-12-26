@@ -1,0 +1,108 @@
+{
+ "learningVersion": 2,
+ "cases": [
+  {
+   "name": "son üç saat",
+   "op": "mood",
+   "input": {
+    "now": 1768415400000,
+    "seeds": [
+     "Alder",
+     "birch",
+     "Cedar",
+     "Dogwood",
+     "Elm"
+    ],
+    "rows": [
+     {
+      "seed_artist": "Alder",
+      "ms_played": 200000,
+      "duration_ms": 200000,
+      "played_at": 1768415100000,
+      "context": null,
+      "playlist_id": null
+     },
+     {
+      "seed_artist": "ALDER",
+      "ms_played": 120000,
+      "duration_ms": 200000,
+      "played_at": 1768414200000,
+      "context": null,
+      "playlist_id": null
+     },
+     {
+      "seed_artist": "Birch",
+      "ms_played": 4000,
+      "duration_ms": 200000,
+      "played_at": 1768413600000,
+      "context": null,
+      "playlist_id": null
+     },
+     {
+      "seed_artist": "Cedar",
+      "ms_played": 200000,
+      "duration_ms": 200000,
+      "played_at": 1768404540000,
+      "context": null,
+      "playlist_id": null
+     },
+     {
+      "seed_artist": "Dogwood",
+      "ms_played": 2000,
+      "duration_ms": 200000,
+      "played_at": 1768414800000,
+      "context": "filter",
+      "playlist_id": "p"
+     },
+     {
+      "seed_artist": "Elm",
+      "ms_played": 100000,
+      "duration_ms": 200000,
+      "played_at": 1768414500000,
+      "context": "filter",
+      "playlist_id": null
+     },
+     {
+      "seed_artist": null,
+      "ms_played": 200000,
+      "duration_ms": 200000,
+      "played_at": 1768415340000,
+      "context": null,
+      "playlist_id": null
+     },
+     {
+      "seed_artist": "Birch",
+      "ms_played": 200000,
+      "duration_ms": 200000,
+      "played_at": 1768415700000,
+      "context": null,
+      "playlist_id": null
+     }
+    ]
+   },
+   "expected": {
+    "mood": {
+     "alder": {
+      "name": "Alder",
+      "score": 1
+     },
+     "birch": {
+      "name": "Birch",
+      "score": -0.5
+     },
+     "elm": {
+      "name": "Elm",
+      "score": 0.35
+     }
+    },
+    "weights": {
+     "Alder": 2,
+     "birch": 0.5,
+     "Cedar": 1,
+     "Dogwood": 1,
+     "Elm": 1.35
+    }
+   }
+  }
+ ]
+}

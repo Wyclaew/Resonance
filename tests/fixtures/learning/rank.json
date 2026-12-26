@@ -1,0 +1,3059 @@
+{
+ "learningVersion": 2,
+ "cases": [
+  {
+   "name": "geçmişle, tohum seed-1",
+   "op": "rank",
+   "input": {
+    "history": {
+     "now": 1768415400000,
+     "hour": 21,
+     "dow": 3,
+     "halfLifeDays": 30,
+     "votes": [
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "Alder",
+       "value": 1,
+       "created_at": 1768242600000,
+       "hour": 21,
+       "dow": 1
+      },
+      {
+       "track_id": "b1",
+       "title": "Song b1",
+       "artist": "Birch",
+       "value": -1,
+       "created_at": 1767983400000,
+       "hour": 9,
+       "dow": 6
+      },
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "ALDER - Topic",
+       "value": 1,
+       "created_at": 1764959400000,
+       "hour": 22,
+       "dow": 3
+      }
+     ],
+     "members": [
+      {
+       "title": "Song c1",
+       "artist": "Cedar",
+       "added_at": 1759775400000,
+       "isolated": false
+      },
+      {
+       "title": "Song d1",
+       "artist": "Dogwood",
+       "added_at": 1767551400000,
+       "isolated": true
+      },
+      {
+       "title": "Elm - Song e1",
+       "artist": "Label Channel",
+       "added_at": 1768329000000,
+       "isolated": false
+      }
+     ],
+     "plays": [
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "Alder",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768406760000,
+       "hour": 19,
+       "dow": 3,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "Alder",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768398120000,
+       "hour": 16,
+       "dow": 3,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "a2",
+       "title": "Song a2",
+       "artist": "Alder",
+       "ms_played": 180000,
+       "duration_ms": 200000,
+       "played_at": 1768329000000,
+       "hour": 21,
+       "dow": 2,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "a3",
+       "title": "Song a3",
+       "artist": "Alder",
+       "ms_played": 4000,
+       "duration_ms": 200000,
+       "played_at": 1766687400000,
+       "hour": 21,
+       "dow": 4,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "b1",
+       "title": "Song b1",
+       "artist": "Birch",
+       "ms_played": 2000,
+       "duration_ms": 200000,
+       "played_at": 1768372200000,
+       "hour": 9,
+       "dow": 3,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "b2",
+       "title": "Song b2",
+       "artist": "Birch",
+       "ms_played": 20000,
+       "duration_ms": 200000,
+       "played_at": 1768113000000,
+       "hour": 9,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "b3",
+       "title": "Song b3",
+       "artist": "Birch",
+       "ms_played": 6000,
+       "duration_ms": 200000,
+       "played_at": 1767724200000,
+       "hour": 21,
+       "dow": 2,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "c1",
+       "title": "Song c1",
+       "artist": "Cedar",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768329000000,
+       "hour": 21,
+       "dow": 2,
+       "context": "filter",
+       "playlist_id": "p1",
+       "is_rec": 0,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "c2",
+       "title": "Song c2",
+       "artist": "Cedar",
+       "ms_played": 100000,
+       "duration_ms": 200000,
+       "played_at": 1767897000000,
+       "hour": 21,
+       "dow": 4,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "d1",
+       "title": "Song d1",
+       "artist": "Dogwood",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768242600000,
+       "hour": 21,
+       "dow": 1,
+       "context": "filter",
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "d2",
+       "title": "Song d2",
+       "artist": "Dogwood",
+       "ms_played": 10000,
+       "duration_ms": 200000,
+       "played_at": 1768199400000,
+       "hour": 9,
+       "dow": 1,
+       "context": null,
+       "playlist_id": "p2",
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": "{\"filters\":[\"calm\"],\"styles\":[],\"isolate\":true}"
+      },
+      {
+       "track_id": "e1",
+       "title": "Elm - Song e1",
+       "artist": "Label Channel",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768069800000,
+       "hour": 21,
+       "dow": 6,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "f1",
+       "title": "Song f1",
+       "artist": "Fir",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768082760000,
+       "hour": 1,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "f1",
+       "title": "Song f1",
+       "artist": "Fir",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768087080000,
+       "hour": 2,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "g1",
+       "title": "Song g1",
+       "artist": "Ginkgo",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1733855400000,
+       "hour": 21,
+       "dow": 2,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "h1",
+       "title": "Song h1",
+       "artist": "Hazel",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1765823400000,
+       "hour": 21,
+       "dow": 1,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": null,
+       "was_rec": 1,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "h2",
+       "title": "Song h2",
+       "artist": "Hazel",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1765737000000,
+       "hour": 21,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": null,
+       "was_rec": 0,
+       "in_list": 1,
+       "style_json": null
+      }
+     ]
+    },
+    "edges": [
+     {
+      "a": "ivy",
+      "b": "alder",
+      "weight": 5
+     },
+     {
+      "a": "alder",
+      "b": "ivy",
+      "weight": 2
+     },
+     {
+      "a": "ivy",
+      "b": "fir",
+      "weight": 1
+     },
+     {
+      "a": "juniper",
+      "b": "birch",
+      "weight": 4
+     },
+     {
+      "a": "juniper",
+      "b": "unknown",
+      "weight": 9
+     },
+     {
+      "a": "alder",
+      "b": "alder",
+      "weight": 7
+     }
+    ],
+    "artists": [
+     "alder",
+     "birch",
+     "cedar",
+     "dogwood",
+     "elm",
+     "fir",
+     "ginkgo",
+     "hazel",
+     "ivy",
+     "juniper",
+     "kauri",
+     "larch"
+    ],
+    "streams": [
+     {
+      "name": "s1",
+      "tracks": [
+       {
+        "id": "r1",
+        "title": "Song r1",
+        "artist": "Alder",
+        "durationMs": 200000
+       },
+       {
+        "id": "r2",
+        "title": "Song r2",
+        "artist": "Birch",
+        "durationMs": 200000
+       },
+       {
+        "id": "r3",
+        "title": "Song r3",
+        "artist": "Ivy",
+        "durationMs": 200000
+       },
+       {
+        "id": "r4",
+        "title": "Song r4",
+        "artist": "Juniper",
+        "durationMs": 200000
+       },
+       {
+        "id": "r5",
+        "title": "Song r5",
+        "artist": "Kauri",
+        "durationMs": 200000
+       }
+      ]
+     },
+     {
+      "name": "s2",
+      "tracks": [
+       {
+        "id": "r6",
+        "title": "Elm - Other",
+        "artist": "Label Channel",
+        "durationMs": 200000
+       },
+       {
+        "id": "r7",
+        "title": "Song r7",
+        "artist": "Ivy",
+        "durationMs": 200000
+       },
+       {
+        "id": "r8",
+        "title": "Song r8",
+        "artist": "Larch",
+        "durationMs": 200000
+       },
+       {
+        "id": "r9",
+        "title": "Song r9",
+        "artist": "Fir",
+        "durationMs": 200000
+       }
+      ]
+     },
+     {
+      "name": "s3",
+      "tracks": []
+     },
+     {
+      "name": "s4",
+      "tracks": [
+       {
+        "id": "r10",
+        "title": "Song r10",
+        "artist": "Alder - Topic",
+        "durationMs": 200000
+       },
+       {
+        "id": "r11",
+        "title": "Song r11",
+        "artist": "Cedar",
+        "durationMs": 200000
+       },
+       {
+        "id": "r12",
+        "title": "Song r12",
+        "artist": "Hazel",
+        "durationMs": 200000
+       }
+      ]
+     }
+    ],
+    "seed": "seed-1",
+    "limit": 6,
+    "exclude": [
+     "r11"
+    ]
+   },
+   "expected": {
+    "signals": {
+     "affinity": {
+      "alder": 1.808819839434169,
+      "birch": -0.5224755852421249,
+      "cedar": 0.4281464236389049,
+      "dogwood": 0.16673604734078656,
+      "elm": 0.7834473644449629,
+      "fir": 0.5013538510564541,
+      "ginkgo": 0.00002712843594672215,
+      "hazel": 0.13999999999999999
+     },
+     "trackKarma": {
+      "a1": 1.689555376884702,
+      "a2": 0.27360479116158887,
+      "a3": -0.15434032861212194,
+      "b1": -0.3182556006392596,
+      "b2": -0.058753352777877424,
+      "b3": -0.14546663182498784,
+      "c2": 0.09140780914609303,
+      "e1": 0.18690311015443445,
+      "f1": 0.5013538510564541,
+      "g1": 0.00002712843594672215,
+      "h1": 0.13999999999999999
+     },
+     "trackContext": {
+      "a1": 0.7165313105737893,
+      "a2": 0.6,
+      "e1": 0.35,
+      "f1": 0.09225899834050437,
+      "g1": 0.6,
+      "h1": 0.6
+     },
+     "evidence": {
+      "alder": {
+       "plays": 3.714966943909286,
+       "completes": 2.9800996977714864,
+       "recent": 3
+      },
+      "birch": {
+       "plays": 2.823907649378274,
+       "completes": 0,
+       "recent": 1
+      },
+      "cedar": {
+       "plays": 0.9117224885582168,
+       "completes": 0,
+       "recent": 1
+      },
+      "dogwood": {
+       "plays": 0.1939326289293436,
+       "completes": 0.1939326289293436,
+       "recent": 2
+      },
+      "elm": {
+       "plays": 0.9402466140861618,
+       "completes": 0.9402466140861618,
+       "recent": 0
+      },
+      "fir": {
+       "plays": 1.885569211640083,
+       "completes": 1.885569211640083,
+       "recent": 0
+      },
+      "ginkgo": {
+       "plays": 0.002109491677524035,
+       "completes": 0.002109491677524035,
+       "recent": 0
+      },
+      "hazel": {
+       "plays": 0.6299605249474366,
+       "completes": 0.6299605249474366,
+       "recent": 0
+      }
+     },
+     "baseRate": 0.5824817674349374
+    },
+    "priors": {
+     "alder": 0.5824817674349374,
+     "birch": 0.5824817674349374,
+     "cedar": 0.5824817674349374,
+     "dogwood": 0.5824817674349374,
+     "elm": 0.5824817674349374,
+     "fir": 0.5824817674349374,
+     "ginkgo": 0.5824817674349374,
+     "hazel": 0.5824817674349374,
+     "ivy": 0.6766598457828541,
+     "juniper": 0.4044724316832401,
+     "kauri": 0.5824817674349374,
+     "larch": 0.5824817674349374
+    },
+    "scores": {
+     "alder": 0.6576930021430647,
+     "birch": -0.8223478812075711,
+     "cedar": 0.012519406776942965,
+     "dogwood": 0.051578801235568905,
+     "elm": 0.7623952627969828,
+     "fir": 0.7871537508683502,
+     "ginkgo": 0.1836473346789725,
+     "hazel": 0.39821166683365816,
+     "ivy": 0.7561551037881151,
+     "juniper": 0.13722474389493589,
+     "kauri": 0.533133318641468,
+     "larch": 0.533133318641468
+    },
+    "ranking": [
+     "fir",
+     "elm",
+     "ivy",
+     "alder",
+     "kauri",
+     "larch",
+     "hazel",
+     "ginkgo",
+     "juniper",
+     "dogwood",
+     "cedar",
+     "birch"
+    ],
+    "picks": [
+     "r3",
+     "r9",
+     "r12",
+     "r1",
+     "r8",
+     "r5"
+    ]
+   }
+  },
+  {
+   "name": "geçmişle, tohum seed-2",
+   "op": "rank",
+   "input": {
+    "history": {
+     "now": 1768415400000,
+     "hour": 21,
+     "dow": 3,
+     "halfLifeDays": 30,
+     "votes": [
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "Alder",
+       "value": 1,
+       "created_at": 1768242600000,
+       "hour": 21,
+       "dow": 1
+      },
+      {
+       "track_id": "b1",
+       "title": "Song b1",
+       "artist": "Birch",
+       "value": -1,
+       "created_at": 1767983400000,
+       "hour": 9,
+       "dow": 6
+      },
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "ALDER - Topic",
+       "value": 1,
+       "created_at": 1764959400000,
+       "hour": 22,
+       "dow": 3
+      }
+     ],
+     "members": [
+      {
+       "title": "Song c1",
+       "artist": "Cedar",
+       "added_at": 1759775400000,
+       "isolated": false
+      },
+      {
+       "title": "Song d1",
+       "artist": "Dogwood",
+       "added_at": 1767551400000,
+       "isolated": true
+      },
+      {
+       "title": "Elm - Song e1",
+       "artist": "Label Channel",
+       "added_at": 1768329000000,
+       "isolated": false
+      }
+     ],
+     "plays": [
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "Alder",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768406760000,
+       "hour": 19,
+       "dow": 3,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "Alder",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768398120000,
+       "hour": 16,
+       "dow": 3,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "a2",
+       "title": "Song a2",
+       "artist": "Alder",
+       "ms_played": 180000,
+       "duration_ms": 200000,
+       "played_at": 1768329000000,
+       "hour": 21,
+       "dow": 2,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "a3",
+       "title": "Song a3",
+       "artist": "Alder",
+       "ms_played": 4000,
+       "duration_ms": 200000,
+       "played_at": 1766687400000,
+       "hour": 21,
+       "dow": 4,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "b1",
+       "title": "Song b1",
+       "artist": "Birch",
+       "ms_played": 2000,
+       "duration_ms": 200000,
+       "played_at": 1768372200000,
+       "hour": 9,
+       "dow": 3,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "b2",
+       "title": "Song b2",
+       "artist": "Birch",
+       "ms_played": 20000,
+       "duration_ms": 200000,
+       "played_at": 1768113000000,
+       "hour": 9,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "b3",
+       "title": "Song b3",
+       "artist": "Birch",
+       "ms_played": 6000,
+       "duration_ms": 200000,
+       "played_at": 1767724200000,
+       "hour": 21,
+       "dow": 2,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "c1",
+       "title": "Song c1",
+       "artist": "Cedar",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768329000000,
+       "hour": 21,
+       "dow": 2,
+       "context": "filter",
+       "playlist_id": "p1",
+       "is_rec": 0,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "c2",
+       "title": "Song c2",
+       "artist": "Cedar",
+       "ms_played": 100000,
+       "duration_ms": 200000,
+       "played_at": 1767897000000,
+       "hour": 21,
+       "dow": 4,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "d1",
+       "title": "Song d1",
+       "artist": "Dogwood",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768242600000,
+       "hour": 21,
+       "dow": 1,
+       "context": "filter",
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "d2",
+       "title": "Song d2",
+       "artist": "Dogwood",
+       "ms_played": 10000,
+       "duration_ms": 200000,
+       "played_at": 1768199400000,
+       "hour": 9,
+       "dow": 1,
+       "context": null,
+       "playlist_id": "p2",
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": "{\"filters\":[\"calm\"],\"styles\":[],\"isolate\":true}"
+      },
+      {
+       "track_id": "e1",
+       "title": "Elm - Song e1",
+       "artist": "Label Channel",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768069800000,
+       "hour": 21,
+       "dow": 6,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "f1",
+       "title": "Song f1",
+       "artist": "Fir",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768082760000,
+       "hour": 1,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "f1",
+       "title": "Song f1",
+       "artist": "Fir",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768087080000,
+       "hour": 2,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "g1",
+       "title": "Song g1",
+       "artist": "Ginkgo",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1733855400000,
+       "hour": 21,
+       "dow": 2,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "h1",
+       "title": "Song h1",
+       "artist": "Hazel",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1765823400000,
+       "hour": 21,
+       "dow": 1,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": null,
+       "was_rec": 1,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "h2",
+       "title": "Song h2",
+       "artist": "Hazel",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1765737000000,
+       "hour": 21,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": null,
+       "was_rec": 0,
+       "in_list": 1,
+       "style_json": null
+      }
+     ]
+    },
+    "edges": [
+     {
+      "a": "ivy",
+      "b": "alder",
+      "weight": 5
+     },
+     {
+      "a": "alder",
+      "b": "ivy",
+      "weight": 2
+     },
+     {
+      "a": "ivy",
+      "b": "fir",
+      "weight": 1
+     },
+     {
+      "a": "juniper",
+      "b": "birch",
+      "weight": 4
+     },
+     {
+      "a": "juniper",
+      "b": "unknown",
+      "weight": 9
+     },
+     {
+      "a": "alder",
+      "b": "alder",
+      "weight": 7
+     }
+    ],
+    "artists": [
+     "alder",
+     "birch",
+     "cedar",
+     "dogwood",
+     "elm",
+     "fir",
+     "ginkgo",
+     "hazel",
+     "ivy",
+     "juniper",
+     "kauri",
+     "larch"
+    ],
+    "streams": [
+     {
+      "name": "s1",
+      "tracks": [
+       {
+        "id": "r1",
+        "title": "Song r1",
+        "artist": "Alder",
+        "durationMs": 200000
+       },
+       {
+        "id": "r2",
+        "title": "Song r2",
+        "artist": "Birch",
+        "durationMs": 200000
+       },
+       {
+        "id": "r3",
+        "title": "Song r3",
+        "artist": "Ivy",
+        "durationMs": 200000
+       },
+       {
+        "id": "r4",
+        "title": "Song r4",
+        "artist": "Juniper",
+        "durationMs": 200000
+       },
+       {
+        "id": "r5",
+        "title": "Song r5",
+        "artist": "Kauri",
+        "durationMs": 200000
+       }
+      ]
+     },
+     {
+      "name": "s2",
+      "tracks": [
+       {
+        "id": "r6",
+        "title": "Elm - Other",
+        "artist": "Label Channel",
+        "durationMs": 200000
+       },
+       {
+        "id": "r7",
+        "title": "Song r7",
+        "artist": "Ivy",
+        "durationMs": 200000
+       },
+       {
+        "id": "r8",
+        "title": "Song r8",
+        "artist": "Larch",
+        "durationMs": 200000
+       },
+       {
+        "id": "r9",
+        "title": "Song r9",
+        "artist": "Fir",
+        "durationMs": 200000
+       }
+      ]
+     },
+     {
+      "name": "s3",
+      "tracks": []
+     },
+     {
+      "name": "s4",
+      "tracks": [
+       {
+        "id": "r10",
+        "title": "Song r10",
+        "artist": "Alder - Topic",
+        "durationMs": 200000
+       },
+       {
+        "id": "r11",
+        "title": "Song r11",
+        "artist": "Cedar",
+        "durationMs": 200000
+       },
+       {
+        "id": "r12",
+        "title": "Song r12",
+        "artist": "Hazel",
+        "durationMs": 200000
+       }
+      ]
+     }
+    ],
+    "seed": "seed-2",
+    "limit": 6,
+    "exclude": [
+     "r11"
+    ]
+   },
+   "expected": {
+    "signals": {
+     "affinity": {
+      "alder": 1.808819839434169,
+      "birch": -0.5224755852421249,
+      "cedar": 0.4281464236389049,
+      "dogwood": 0.16673604734078656,
+      "elm": 0.7834473644449629,
+      "fir": 0.5013538510564541,
+      "ginkgo": 0.00002712843594672215,
+      "hazel": 0.13999999999999999
+     },
+     "trackKarma": {
+      "a1": 1.689555376884702,
+      "a2": 0.27360479116158887,
+      "a3": -0.15434032861212194,
+      "b1": -0.3182556006392596,
+      "b2": -0.058753352777877424,
+      "b3": -0.14546663182498784,
+      "c2": 0.09140780914609303,
+      "e1": 0.18690311015443445,
+      "f1": 0.5013538510564541,
+      "g1": 0.00002712843594672215,
+      "h1": 0.13999999999999999
+     },
+     "trackContext": {
+      "a1": 0.7165313105737893,
+      "a2": 0.6,
+      "e1": 0.35,
+      "f1": 0.09225899834050437,
+      "g1": 0.6,
+      "h1": 0.6
+     },
+     "evidence": {
+      "alder": {
+       "plays": 3.714966943909286,
+       "completes": 2.9800996977714864,
+       "recent": 3
+      },
+      "birch": {
+       "plays": 2.823907649378274,
+       "completes": 0,
+       "recent": 1
+      },
+      "cedar": {
+       "plays": 0.9117224885582168,
+       "completes": 0,
+       "recent": 1
+      },
+      "dogwood": {
+       "plays": 0.1939326289293436,
+       "completes": 0.1939326289293436,
+       "recent": 2
+      },
+      "elm": {
+       "plays": 0.9402466140861618,
+       "completes": 0.9402466140861618,
+       "recent": 0
+      },
+      "fir": {
+       "plays": 1.885569211640083,
+       "completes": 1.885569211640083,
+       "recent": 0
+      },
+      "ginkgo": {
+       "plays": 0.002109491677524035,
+       "completes": 0.002109491677524035,
+       "recent": 0
+      },
+      "hazel": {
+       "plays": 0.6299605249474366,
+       "completes": 0.6299605249474366,
+       "recent": 0
+      }
+     },
+     "baseRate": 0.5824817674349374
+    },
+    "priors": {
+     "alder": 0.5824817674349374,
+     "birch": 0.5824817674349374,
+     "cedar": 0.5824817674349374,
+     "dogwood": 0.5824817674349374,
+     "elm": 0.5824817674349374,
+     "fir": 0.5824817674349374,
+     "ginkgo": 0.5824817674349374,
+     "hazel": 0.5824817674349374,
+     "ivy": 0.6766598457828541,
+     "juniper": 0.4044724316832401,
+     "kauri": 0.5824817674349374,
+     "larch": 0.5824817674349374
+    },
+    "scores": {
+     "alder": 0.6576930021430647,
+     "birch": -0.8223478812075711,
+     "cedar": 0.012519406776942965,
+     "dogwood": 0.051578801235568905,
+     "elm": 0.7623952627969828,
+     "fir": 0.7871537508683502,
+     "ginkgo": 0.1836473346789725,
+     "hazel": 0.39821166683365816,
+     "ivy": 0.7561551037881151,
+     "juniper": 0.13722474389493589,
+     "kauri": 0.533133318641468,
+     "larch": 0.533133318641468
+    },
+    "ranking": [
+     "fir",
+     "elm",
+     "ivy",
+     "alder",
+     "kauri",
+     "larch",
+     "hazel",
+     "ginkgo",
+     "juniper",
+     "dogwood",
+     "cedar",
+     "birch"
+    ],
+    "picks": [
+     "r1",
+     "r6",
+     "r12",
+     "r5",
+     "r9",
+     "r2"
+    ]
+   }
+  },
+  {
+   "name": "geçmişle, tohum gece",
+   "op": "rank",
+   "input": {
+    "history": {
+     "now": 1768415400000,
+     "hour": 21,
+     "dow": 3,
+     "halfLifeDays": 30,
+     "votes": [
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "Alder",
+       "value": 1,
+       "created_at": 1768242600000,
+       "hour": 21,
+       "dow": 1
+      },
+      {
+       "track_id": "b1",
+       "title": "Song b1",
+       "artist": "Birch",
+       "value": -1,
+       "created_at": 1767983400000,
+       "hour": 9,
+       "dow": 6
+      },
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "ALDER - Topic",
+       "value": 1,
+       "created_at": 1764959400000,
+       "hour": 22,
+       "dow": 3
+      }
+     ],
+     "members": [
+      {
+       "title": "Song c1",
+       "artist": "Cedar",
+       "added_at": 1759775400000,
+       "isolated": false
+      },
+      {
+       "title": "Song d1",
+       "artist": "Dogwood",
+       "added_at": 1767551400000,
+       "isolated": true
+      },
+      {
+       "title": "Elm - Song e1",
+       "artist": "Label Channel",
+       "added_at": 1768329000000,
+       "isolated": false
+      }
+     ],
+     "plays": [
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "Alder",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768406760000,
+       "hour": 19,
+       "dow": 3,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "Alder",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768398120000,
+       "hour": 16,
+       "dow": 3,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "a2",
+       "title": "Song a2",
+       "artist": "Alder",
+       "ms_played": 180000,
+       "duration_ms": 200000,
+       "played_at": 1768329000000,
+       "hour": 21,
+       "dow": 2,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "a3",
+       "title": "Song a3",
+       "artist": "Alder",
+       "ms_played": 4000,
+       "duration_ms": 200000,
+       "played_at": 1766687400000,
+       "hour": 21,
+       "dow": 4,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "b1",
+       "title": "Song b1",
+       "artist": "Birch",
+       "ms_played": 2000,
+       "duration_ms": 200000,
+       "played_at": 1768372200000,
+       "hour": 9,
+       "dow": 3,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "b2",
+       "title": "Song b2",
+       "artist": "Birch",
+       "ms_played": 20000,
+       "duration_ms": 200000,
+       "played_at": 1768113000000,
+       "hour": 9,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "b3",
+       "title": "Song b3",
+       "artist": "Birch",
+       "ms_played": 6000,
+       "duration_ms": 200000,
+       "played_at": 1767724200000,
+       "hour": 21,
+       "dow": 2,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "c1",
+       "title": "Song c1",
+       "artist": "Cedar",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768329000000,
+       "hour": 21,
+       "dow": 2,
+       "context": "filter",
+       "playlist_id": "p1",
+       "is_rec": 0,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "c2",
+       "title": "Song c2",
+       "artist": "Cedar",
+       "ms_played": 100000,
+       "duration_ms": 200000,
+       "played_at": 1767897000000,
+       "hour": 21,
+       "dow": 4,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "d1",
+       "title": "Song d1",
+       "artist": "Dogwood",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768242600000,
+       "hour": 21,
+       "dow": 1,
+       "context": "filter",
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "d2",
+       "title": "Song d2",
+       "artist": "Dogwood",
+       "ms_played": 10000,
+       "duration_ms": 200000,
+       "played_at": 1768199400000,
+       "hour": 9,
+       "dow": 1,
+       "context": null,
+       "playlist_id": "p2",
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": "{\"filters\":[\"calm\"],\"styles\":[],\"isolate\":true}"
+      },
+      {
+       "track_id": "e1",
+       "title": "Elm - Song e1",
+       "artist": "Label Channel",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768069800000,
+       "hour": 21,
+       "dow": 6,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "f1",
+       "title": "Song f1",
+       "artist": "Fir",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768082760000,
+       "hour": 1,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "f1",
+       "title": "Song f1",
+       "artist": "Fir",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768087080000,
+       "hour": 2,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "g1",
+       "title": "Song g1",
+       "artist": "Ginkgo",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1733855400000,
+       "hour": 21,
+       "dow": 2,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "h1",
+       "title": "Song h1",
+       "artist": "Hazel",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1765823400000,
+       "hour": 21,
+       "dow": 1,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": null,
+       "was_rec": 1,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "h2",
+       "title": "Song h2",
+       "artist": "Hazel",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1765737000000,
+       "hour": 21,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": null,
+       "was_rec": 0,
+       "in_list": 1,
+       "style_json": null
+      }
+     ]
+    },
+    "edges": [
+     {
+      "a": "ivy",
+      "b": "alder",
+      "weight": 5
+     },
+     {
+      "a": "alder",
+      "b": "ivy",
+      "weight": 2
+     },
+     {
+      "a": "ivy",
+      "b": "fir",
+      "weight": 1
+     },
+     {
+      "a": "juniper",
+      "b": "birch",
+      "weight": 4
+     },
+     {
+      "a": "juniper",
+      "b": "unknown",
+      "weight": 9
+     },
+     {
+      "a": "alder",
+      "b": "alder",
+      "weight": 7
+     }
+    ],
+    "artists": [
+     "alder",
+     "birch",
+     "cedar",
+     "dogwood",
+     "elm",
+     "fir",
+     "ginkgo",
+     "hazel",
+     "ivy",
+     "juniper",
+     "kauri",
+     "larch"
+    ],
+    "streams": [
+     {
+      "name": "s1",
+      "tracks": [
+       {
+        "id": "r1",
+        "title": "Song r1",
+        "artist": "Alder",
+        "durationMs": 200000
+       },
+       {
+        "id": "r2",
+        "title": "Song r2",
+        "artist": "Birch",
+        "durationMs": 200000
+       },
+       {
+        "id": "r3",
+        "title": "Song r3",
+        "artist": "Ivy",
+        "durationMs": 200000
+       },
+       {
+        "id": "r4",
+        "title": "Song r4",
+        "artist": "Juniper",
+        "durationMs": 200000
+       },
+       {
+        "id": "r5",
+        "title": "Song r5",
+        "artist": "Kauri",
+        "durationMs": 200000
+       }
+      ]
+     },
+     {
+      "name": "s2",
+      "tracks": [
+       {
+        "id": "r6",
+        "title": "Elm - Other",
+        "artist": "Label Channel",
+        "durationMs": 200000
+       },
+       {
+        "id": "r7",
+        "title": "Song r7",
+        "artist": "Ivy",
+        "durationMs": 200000
+       },
+       {
+        "id": "r8",
+        "title": "Song r8",
+        "artist": "Larch",
+        "durationMs": 200000
+       },
+       {
+        "id": "r9",
+        "title": "Song r9",
+        "artist": "Fir",
+        "durationMs": 200000
+       }
+      ]
+     },
+     {
+      "name": "s3",
+      "tracks": []
+     },
+     {
+      "name": "s4",
+      "tracks": [
+       {
+        "id": "r10",
+        "title": "Song r10",
+        "artist": "Alder - Topic",
+        "durationMs": 200000
+       },
+       {
+        "id": "r11",
+        "title": "Song r11",
+        "artist": "Cedar",
+        "durationMs": 200000
+       },
+       {
+        "id": "r12",
+        "title": "Song r12",
+        "artist": "Hazel",
+        "durationMs": 200000
+       }
+      ]
+     }
+    ],
+    "seed": "gece",
+    "limit": 6,
+    "exclude": [
+     "r11"
+    ]
+   },
+   "expected": {
+    "signals": {
+     "affinity": {
+      "alder": 1.808819839434169,
+      "birch": -0.5224755852421249,
+      "cedar": 0.4281464236389049,
+      "dogwood": 0.16673604734078656,
+      "elm": 0.7834473644449629,
+      "fir": 0.5013538510564541,
+      "ginkgo": 0.00002712843594672215,
+      "hazel": 0.13999999999999999
+     },
+     "trackKarma": {
+      "a1": 1.689555376884702,
+      "a2": 0.27360479116158887,
+      "a3": -0.15434032861212194,
+      "b1": -0.3182556006392596,
+      "b2": -0.058753352777877424,
+      "b3": -0.14546663182498784,
+      "c2": 0.09140780914609303,
+      "e1": 0.18690311015443445,
+      "f1": 0.5013538510564541,
+      "g1": 0.00002712843594672215,
+      "h1": 0.13999999999999999
+     },
+     "trackContext": {
+      "a1": 0.7165313105737893,
+      "a2": 0.6,
+      "e1": 0.35,
+      "f1": 0.09225899834050437,
+      "g1": 0.6,
+      "h1": 0.6
+     },
+     "evidence": {
+      "alder": {
+       "plays": 3.714966943909286,
+       "completes": 2.9800996977714864,
+       "recent": 3
+      },
+      "birch": {
+       "plays": 2.823907649378274,
+       "completes": 0,
+       "recent": 1
+      },
+      "cedar": {
+       "plays": 0.9117224885582168,
+       "completes": 0,
+       "recent": 1
+      },
+      "dogwood": {
+       "plays": 0.1939326289293436,
+       "completes": 0.1939326289293436,
+       "recent": 2
+      },
+      "elm": {
+       "plays": 0.9402466140861618,
+       "completes": 0.9402466140861618,
+       "recent": 0
+      },
+      "fir": {
+       "plays": 1.885569211640083,
+       "completes": 1.885569211640083,
+       "recent": 0
+      },
+      "ginkgo": {
+       "plays": 0.002109491677524035,
+       "completes": 0.002109491677524035,
+       "recent": 0
+      },
+      "hazel": {
+       "plays": 0.6299605249474366,
+       "completes": 0.6299605249474366,
+       "recent": 0
+      }
+     },
+     "baseRate": 0.5824817674349374
+    },
+    "priors": {
+     "alder": 0.5824817674349374,
+     "birch": 0.5824817674349374,
+     "cedar": 0.5824817674349374,
+     "dogwood": 0.5824817674349374,
+     "elm": 0.5824817674349374,
+     "fir": 0.5824817674349374,
+     "ginkgo": 0.5824817674349374,
+     "hazel": 0.5824817674349374,
+     "ivy": 0.6766598457828541,
+     "juniper": 0.4044724316832401,
+     "kauri": 0.5824817674349374,
+     "larch": 0.5824817674349374
+    },
+    "scores": {
+     "alder": 0.6576930021430647,
+     "birch": -0.8223478812075711,
+     "cedar": 0.012519406776942965,
+     "dogwood": 0.051578801235568905,
+     "elm": 0.7623952627969828,
+     "fir": 0.7871537508683502,
+     "ginkgo": 0.1836473346789725,
+     "hazel": 0.39821166683365816,
+     "ivy": 0.7561551037881151,
+     "juniper": 0.13722474389493589,
+     "kauri": 0.533133318641468,
+     "larch": 0.533133318641468
+    },
+    "ranking": [
+     "fir",
+     "elm",
+     "ivy",
+     "alder",
+     "kauri",
+     "larch",
+     "hazel",
+     "ginkgo",
+     "juniper",
+     "dogwood",
+     "cedar",
+     "birch"
+    ],
+    "picks": [
+     "r5",
+     "r8",
+     "r12",
+     "r1",
+     "r9",
+     "r3"
+    ]
+   }
+  },
+  {
+   "name": "başka saat ve gün",
+   "op": "rank",
+   "input": {
+    "history": {
+     "now": 1768415400000,
+     "hour": 8,
+     "dow": 6,
+     "halfLifeDays": 30,
+     "votes": [
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "Alder",
+       "value": 1,
+       "created_at": 1768242600000,
+       "hour": 21,
+       "dow": 1
+      },
+      {
+       "track_id": "b1",
+       "title": "Song b1",
+       "artist": "Birch",
+       "value": -1,
+       "created_at": 1767983400000,
+       "hour": 9,
+       "dow": 6
+      },
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "ALDER - Topic",
+       "value": 1,
+       "created_at": 1764959400000,
+       "hour": 22,
+       "dow": 3
+      }
+     ],
+     "members": [
+      {
+       "title": "Song c1",
+       "artist": "Cedar",
+       "added_at": 1759775400000,
+       "isolated": false
+      },
+      {
+       "title": "Song d1",
+       "artist": "Dogwood",
+       "added_at": 1767551400000,
+       "isolated": true
+      },
+      {
+       "title": "Elm - Song e1",
+       "artist": "Label Channel",
+       "added_at": 1768329000000,
+       "isolated": false
+      }
+     ],
+     "plays": [
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "Alder",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768406760000,
+       "hour": 19,
+       "dow": 3,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "a1",
+       "title": "Song a1",
+       "artist": "Alder",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768398120000,
+       "hour": 16,
+       "dow": 3,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "a2",
+       "title": "Song a2",
+       "artist": "Alder",
+       "ms_played": 180000,
+       "duration_ms": 200000,
+       "played_at": 1768329000000,
+       "hour": 21,
+       "dow": 2,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "a3",
+       "title": "Song a3",
+       "artist": "Alder",
+       "ms_played": 4000,
+       "duration_ms": 200000,
+       "played_at": 1766687400000,
+       "hour": 21,
+       "dow": 4,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "b1",
+       "title": "Song b1",
+       "artist": "Birch",
+       "ms_played": 2000,
+       "duration_ms": 200000,
+       "played_at": 1768372200000,
+       "hour": 9,
+       "dow": 3,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "b2",
+       "title": "Song b2",
+       "artist": "Birch",
+       "ms_played": 20000,
+       "duration_ms": 200000,
+       "played_at": 1768113000000,
+       "hour": 9,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "b3",
+       "title": "Song b3",
+       "artist": "Birch",
+       "ms_played": 6000,
+       "duration_ms": 200000,
+       "played_at": 1767724200000,
+       "hour": 21,
+       "dow": 2,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "c1",
+       "title": "Song c1",
+       "artist": "Cedar",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768329000000,
+       "hour": 21,
+       "dow": 2,
+       "context": "filter",
+       "playlist_id": "p1",
+       "is_rec": 0,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "c2",
+       "title": "Song c2",
+       "artist": "Cedar",
+       "ms_played": 100000,
+       "duration_ms": 200000,
+       "played_at": 1767897000000,
+       "hour": 21,
+       "dow": 4,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "d1",
+       "title": "Song d1",
+       "artist": "Dogwood",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768242600000,
+       "hour": 21,
+       "dow": 1,
+       "context": "filter",
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "d2",
+       "title": "Song d2",
+       "artist": "Dogwood",
+       "ms_played": 10000,
+       "duration_ms": 200000,
+       "played_at": 1768199400000,
+       "hour": 9,
+       "dow": 1,
+       "context": null,
+       "playlist_id": "p2",
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": "{\"filters\":[\"calm\"],\"styles\":[],\"isolate\":true}"
+      },
+      {
+       "track_id": "e1",
+       "title": "Elm - Song e1",
+       "artist": "Label Channel",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768069800000,
+       "hour": 21,
+       "dow": 6,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "f1",
+       "title": "Song f1",
+       "artist": "Fir",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768082760000,
+       "hour": 1,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "f1",
+       "title": "Song f1",
+       "artist": "Fir",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1768087080000,
+       "hour": 2,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "g1",
+       "title": "Song g1",
+       "artist": "Ginkgo",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1733855400000,
+       "hour": 21,
+       "dow": 2,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": 1,
+       "was_rec": null,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "h1",
+       "title": "Song h1",
+       "artist": "Hazel",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1765823400000,
+       "hour": 21,
+       "dow": 1,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": null,
+       "was_rec": 1,
+       "in_list": null,
+       "style_json": null
+      },
+      {
+       "track_id": "h2",
+       "title": "Song h2",
+       "artist": "Hazel",
+       "ms_played": 200000,
+       "duration_ms": 200000,
+       "played_at": 1765737000000,
+       "hour": 21,
+       "dow": 0,
+       "context": null,
+       "playlist_id": null,
+       "is_rec": null,
+       "was_rec": 0,
+       "in_list": 1,
+       "style_json": null
+      }
+     ]
+    },
+    "edges": [
+     {
+      "a": "ivy",
+      "b": "alder",
+      "weight": 5
+     },
+     {
+      "a": "alder",
+      "b": "ivy",
+      "weight": 2
+     },
+     {
+      "a": "ivy",
+      "b": "fir",
+      "weight": 1
+     },
+     {
+      "a": "juniper",
+      "b": "birch",
+      "weight": 4
+     },
+     {
+      "a": "juniper",
+      "b": "unknown",
+      "weight": 9
+     },
+     {
+      "a": "alder",
+      "b": "alder",
+      "weight": 7
+     }
+    ],
+    "artists": [
+     "alder",
+     "birch",
+     "cedar",
+     "dogwood",
+     "elm",
+     "fir",
+     "ginkgo",
+     "hazel",
+     "ivy",
+     "juniper",
+     "kauri",
+     "larch"
+    ],
+    "streams": [
+     {
+      "name": "s1",
+      "tracks": [
+       {
+        "id": "r1",
+        "title": "Song r1",
+        "artist": "Alder",
+        "durationMs": 200000
+       },
+       {
+        "id": "r2",
+        "title": "Song r2",
+        "artist": "Birch",
+        "durationMs": 200000
+       },
+       {
+        "id": "r3",
+        "title": "Song r3",
+        "artist": "Ivy",
+        "durationMs": 200000
+       },
+       {
+        "id": "r4",
+        "title": "Song r4",
+        "artist": "Juniper",
+        "durationMs": 200000
+       },
+       {
+        "id": "r5",
+        "title": "Song r5",
+        "artist": "Kauri",
+        "durationMs": 200000
+       }
+      ]
+     },
+     {
+      "name": "s2",
+      "tracks": [
+       {
+        "id": "r6",
+        "title": "Elm - Other",
+        "artist": "Label Channel",
+        "durationMs": 200000
+       },
+       {
+        "id": "r7",
+        "title": "Song r7",
+        "artist": "Ivy",
+        "durationMs": 200000
+       },
+       {
+        "id": "r8",
+        "title": "Song r8",
+        "artist": "Larch",
+        "durationMs": 200000
+       },
+       {
+        "id": "r9",
+        "title": "Song r9",
+        "artist": "Fir",
+        "durationMs": 200000
+       }
+      ]
+     },
+     {
+      "name": "s3",
+      "tracks": []
+     },
+     {
+      "name": "s4",
+      "tracks": [
+       {
+        "id": "r10",
+        "title": "Song r10",
+        "artist": "Alder - Topic",
+        "durationMs": 200000
+       },
+       {
+        "id": "r11",
+        "title": "Song r11",
+        "artist": "Cedar",
+        "durationMs": 200000
+       },
+       {
+        "id": "r12",
+        "title": "Song r12",
+        "artist": "Hazel",
+        "durationMs": 200000
+       }
+      ]
+     }
+    ],
+    "seed": "seed-1",
+    "limit": 20,
+    "exclude": []
+   },
+   "expected": {
+    "signals": {
+     "affinity": {
+      "alder": 0.9003395359177395,
+      "birch": -1.0384016633063213,
+      "cedar": 0.37026045702222476,
+      "dogwood": 0.1328743011226831,
+      "elm": 0.6947080105462702,
+      "fir": 0.49614896479365245,
+      "ginkgo": 0.000009948768779939121,
+      "hazel": 0.05134198049334165
+     },
+     "trackKarma": {
+      "a1": 0.8566018665622852,
+      "a2": 0.10033865607645079,
+      "a3": -0.056600986720996456,
+      "b1": -0.8530624529135628,
+      "b2": -0.1319924605813969,
+      "b3": -0.05334674981136169,
+      "c2": 0.03352184252941289,
+      "e1": 0.09816375625574182,
+      "f1": 0.49614896479365245,
+      "g1": 0.000009948768779939121,
+      "h1": 0.05134198049334165
+     },
+     "trackContext": {
+      "a1": 0.02431920792798054,
+      "a2": 0.00894653662227759,
+      "e1": 0.025561533206507402,
+      "f1": 0.08120116994196762,
+      "g1": 0.00894653662227759,
+      "h1": 0.00894653662227759
+     },
+     "evidence": {
+      "alder": {
+       "plays": 3.714966943909286,
+       "completes": 2.9800996977714864,
+       "recent": 3
+      },
+      "birch": {
+       "plays": 2.823907649378274,
+       "completes": 0,
+       "recent": 1
+      },
+      "cedar": {
+       "plays": 0.9117224885582168,
+       "completes": 0,
+       "recent": 1
+      },
+      "dogwood": {
+       "plays": 0.1939326289293436,
+       "completes": 0.1939326289293436,
+       "recent": 2
+      },
+      "elm": {
+       "plays": 0.9402466140861618,
+       "completes": 0.9402466140861618,
+       "recent": 0
+      },
+      "fir": {
+       "plays": 1.885569211640083,
+       "completes": 1.885569211640083,
+       "recent": 0
+      },
+      "ginkgo": {
+       "plays": 0.002109491677524035,
+       "completes": 0.002109491677524035,
+       "recent": 0
+      },
+      "hazel": {
+       "plays": 0.6299605249474366,
+       "completes": 0.6299605249474366,
+       "recent": 0
+      }
+     },
+     "baseRate": 0.5824817674349374
+    },
+    "priors": {
+     "alder": 0.5824817674349374,
+     "birch": 0.5824817674349374,
+     "cedar": 0.5824817674349374,
+     "dogwood": 0.5824817674349374,
+     "elm": 0.5824817674349374,
+     "fir": 0.5824817674349374,
+     "ginkgo": 0.5824817674349374,
+     "hazel": 0.5824817674349374,
+     "ivy": 0.6766598457828541,
+     "juniper": 0.4044724316832401,
+     "kauri": 0.5824817674349374,
+     "larch": 0.5824817674349374
+    },
+    "scores": {
+     "alder": 0.51894381947477,
+     "birch": -1.000936500714314,
+     "cedar": -0.0172115378081705,
+     "dogwood": 0.031712736958350585,
+     "elm": 0.7301854882967425,
+     "fir": 0.784694897427495,
+     "ginkgo": 0.18363702687867625,
+     "hazel": 0.34553434743066425,
+     "ivy": 0.7561551037881151,
+     "juniper": 0.13722474389493589,
+     "kauri": 0.533133318641468,
+     "larch": 0.533133318641468
+    },
+    "ranking": [
+     "fir",
+     "ivy",
+     "elm",
+     "kauri",
+     "larch",
+     "alder",
+     "hazel",
+     "ginkgo",
+     "juniper",
+     "dogwood",
+     "cedar",
+     "birch"
+    ],
+    "picks": [
+     "r3",
+     "r9",
+     "r11",
+     "r1",
+     "r8",
+     "r12",
+     "r5",
+     "r6",
+     "r4",
+     "r2"
+    ]
+   }
+  },
+  {
+   "name": "soğuk başlangıç: hiç geçmiş yok",
+   "op": "rank",
+   "input": {
+    "history": {
+     "now": 1768415400000,
+     "hour": 21,
+     "dow": 3,
+     "halfLifeDays": 30,
+     "votes": [],
+     "members": [],
+     "plays": []
+    },
+    "edges": [],
+    "artists": [
+     "alder",
+     "birch",
+     "cedar",
+     "dogwood",
+     "elm",
+     "fir",
+     "ginkgo",
+     "hazel",
+     "ivy",
+     "juniper",
+     "kauri",
+     "larch"
+    ],
+    "streams": [
+     {
+      "name": "s1",
+      "tracks": [
+       {
+        "id": "r1",
+        "title": "Song r1",
+        "artist": "Alder",
+        "durationMs": 200000
+       },
+       {
+        "id": "r2",
+        "title": "Song r2",
+        "artist": "Birch",
+        "durationMs": 200000
+       },
+       {
+        "id": "r3",
+        "title": "Song r3",
+        "artist": "Ivy",
+        "durationMs": 200000
+       },
+       {
+        "id": "r4",
+        "title": "Song r4",
+        "artist": "Juniper",
+        "durationMs": 200000
+       },
+       {
+        "id": "r5",
+        "title": "Song r5",
+        "artist": "Kauri",
+        "durationMs": 200000
+       }
+      ]
+     },
+     {
+      "name": "s2",
+      "tracks": [
+       {
+        "id": "r6",
+        "title": "Elm - Other",
+        "artist": "Label Channel",
+        "durationMs": 200000
+       },
+       {
+        "id": "r7",
+        "title": "Song r7",
+        "artist": "Ivy",
+        "durationMs": 200000
+       },
+       {
+        "id": "r8",
+        "title": "Song r8",
+        "artist": "Larch",
+        "durationMs": 200000
+       },
+       {
+        "id": "r9",
+        "title": "Song r9",
+        "artist": "Fir",
+        "durationMs": 200000
+       }
+      ]
+     },
+     {
+      "name": "s3",
+      "tracks": []
+     },
+     {
+      "name": "s4",
+      "tracks": [
+       {
+        "id": "r10",
+        "title": "Song r10",
+        "artist": "Alder - Topic",
+        "durationMs": 200000
+       },
+       {
+        "id": "r11",
+        "title": "Song r11",
+        "artist": "Cedar",
+        "durationMs": 200000
+       },
+       {
+        "id": "r12",
+        "title": "Song r12",
+        "artist": "Hazel",
+        "durationMs": 200000
+       }
+      ]
+     }
+    ],
+    "seed": "seed-1",
+    "limit": 5,
+    "exclude": []
+   },
+   "expected": {
+    "signals": {
+     "affinity": {},
+     "trackKarma": {},
+     "trackContext": {},
+     "evidence": {},
+     "baseRate": 0.5
+    },
+    "priors": {
+     "alder": 0.5,
+     "birch": 0.5,
+     "cedar": 0.5,
+     "dogwood": 0.5,
+     "elm": 0.5,
+     "fir": 0.5,
+     "ginkgo": 0.5,
+     "hazel": 0.5,
+     "ivy": 0.5,
+     "juniper": 0.5,
+     "kauri": 0.5,
+     "larch": 0.5
+    },
+    "scores": {
+     "alder": 0.35,
+     "birch": 0.35,
+     "cedar": 0.35,
+     "dogwood": 0.35,
+     "elm": 0.35,
+     "fir": 0.35,
+     "ginkgo": 0.35,
+     "hazel": 0.35,
+     "ivy": 0.35,
+     "juniper": 0.35,
+     "kauri": 0.35,
+     "larch": 0.35
+    },
+    "ranking": [
+     "alder",
+     "birch",
+     "cedar",
+     "dogwood",
+     "elm",
+     "fir",
+     "ginkgo",
+     "hazel",
+     "ivy",
+     "juniper",
+     "kauri",
+     "larch"
+    ],
+    "picks": [
+     "r3",
+     "r8",
+     "r11",
+     "r1",
+     "r9"
+    ]
+   }
+  },
+  {
+   "name": "eşit ağırlıkta komşu, en çok 25",
+   "op": "neighbors",
+   "input": [
+    {
+     "a": "hub",
+     "b": "n00",
+     "weight": 2
+    },
+    {
+     "a": "hub",
+     "b": "n01",
+     "weight": 2
+    },
+    {
+     "a": "hub",
+     "b": "n02",
+     "weight": 2
+    },
+    {
+     "a": "hub",
+     "b": "n03",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n04",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n05",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n06",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n07",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n08",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n09",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n10",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n11",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n12",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n13",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n14",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n15",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n16",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n17",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n18",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n19",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n20",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n21",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n22",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n23",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n24",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n25",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n26",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n27",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n28",
+     "weight": 1
+    },
+    {
+     "a": "hub",
+     "b": "n29",
+     "weight": 1
+    }
+   ],
+   "expected": {
+    "hub": [
+     {
+      "key": "n00",
+      "weight": 2
+     },
+     {
+      "key": "n01",
+      "weight": 2
+     },
+     {
+      "key": "n02",
+      "weight": 2
+     },
+     {
+      "key": "n03",
+      "weight": 1
+     },
+     {
+      "key": "n04",
+      "weight": 1
+     },
+     {
+      "key": "n05",
+      "weight": 1
+     },
+     {
+      "key": "n06",
+      "weight": 1
+     },
+     {
+      "key": "n07",
+      "weight": 1
+     },
+     {
+      "key": "n08",
+      "weight": 1
+     },
+     {
+      "key": "n09",
+      "weight": 1
+     },
+     {
+      "key": "n10",
+      "weight": 1
+     },
+     {
+      "key": "n11",
+      "weight": 1
+     },
+     {
+      "key": "n12",
+      "weight": 1
+     },
+     {
+      "key": "n13",
+      "weight": 1
+     },
+     {
+      "key": "n14",
+      "weight": 1
+     },
+     {
+      "key": "n15",
+      "weight": 1
+     },
+     {
+      "key": "n16",
+      "weight": 1
+     },
+     {
+      "key": "n17",
+      "weight": 1
+     },
+     {
+      "key": "n18",
+      "weight": 1
+     },
+     {
+      "key": "n19",
+      "weight": 1
+     },
+     {
+      "key": "n20",
+      "weight": 1
+     },
+     {
+      "key": "n21",
+      "weight": 1
+     },
+     {
+      "key": "n22",
+      "weight": 1
+     },
+     {
+      "key": "n23",
+      "weight": 1
+     },
+     {
+      "key": "n24",
+      "weight": 1
+     }
+    ],
+    "n00": [
+     {
+      "key": "hub",
+      "weight": 2
+     }
+    ],
+    "n01": [
+     {
+      "key": "hub",
+      "weight": 2
+     }
+    ],
+    "n02": [
+     {
+      "key": "hub",
+      "weight": 2
+     }
+    ],
+    "n03": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n04": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n05": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n06": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n07": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n08": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n09": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n10": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n11": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n12": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n13": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n14": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n15": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n16": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n17": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n18": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n19": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n20": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n21": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n22": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n23": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n24": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n25": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n26": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n27": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n28": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ],
+    "n29": [
+     {
+      "key": "hub",
+      "weight": 1
+     }
+    ]
+   }
+  }
+ ]
+}

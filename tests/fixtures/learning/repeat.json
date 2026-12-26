@@ -1,0 +1,129 @@
+{
+ "learningVersion": 2,
+ "cases": [
+  {
+   "name": "genel Keşfet: 45 gün",
+   "op": "repeat",
+   "input": {
+    "rows": [
+     {
+      "track_id": "heard-recent",
+      "recommended_at": 1766687400000,
+      "heard_at": 1766687401000
+     },
+     {
+      "track_id": "heard-old",
+      "recommended_at": 1764613800000,
+      "heard_at": 1764613800000
+     },
+     {
+      "track_id": "heard-later",
+      "recommended_at": 1764959400000,
+      "heard_at": 1768242600000
+     },
+     {
+      "track_id": "waiting",
+      "recommended_at": 1768242600000,
+      "heard_at": null
+     },
+     {
+      "track_id": "never-reached",
+      "recommended_at": 1768156200000,
+      "heard_at": null
+     }
+    ],
+    "now": 1768415400000,
+    "narrow": false
+   },
+   "expected": [
+    "heard-later",
+    "heard-old",
+    "heard-recent",
+    "waiting"
+   ]
+  },
+  {
+   "name": "filtre ya da liste: 14 gün",
+   "op": "repeat",
+   "input": {
+    "rows": [
+     {
+      "track_id": "heard-recent",
+      "recommended_at": 1766687400000,
+      "heard_at": 1766687401000
+     },
+     {
+      "track_id": "heard-old",
+      "recommended_at": 1764613800000,
+      "heard_at": 1764613800000
+     },
+     {
+      "track_id": "heard-later",
+      "recommended_at": 1764959400000,
+      "heard_at": 1768242600000
+     },
+     {
+      "track_id": "waiting",
+      "recommended_at": 1768242600000,
+      "heard_at": null
+     },
+     {
+      "track_id": "never-reached",
+      "recommended_at": 1768156200000,
+      "heard_at": null
+     }
+    ],
+    "now": 1768415400000,
+    "narrow": true
+   },
+   "expected": [
+    "heard-later",
+    "waiting"
+   ]
+  },
+  {
+   "name": "favori dönebilir",
+   "op": "favorite",
+   "input": {
+    "karma": 0.8,
+    "context": 0.6,
+    "lastRecommendedAt": null,
+    "now": 1768415400000
+   },
+   "expected": 0.48
+  },
+  {
+   "name": "4 gün dolmadı",
+   "op": "favorite",
+   "input": {
+    "karma": 0.8,
+    "context": 0.6,
+    "lastRecommendedAt": 1768069800000,
+    "now": 1768415400000
+   },
+   "expected": 0
+  },
+  {
+   "name": "başka saatin şarkısı",
+   "op": "favorite",
+   "input": {
+    "karma": 0.8,
+    "context": 0.34,
+    "lastRecommendedAt": null,
+    "now": 1768415400000
+   },
+   "expected": 0
+  },
+  {
+   "name": "sevilmeyen",
+   "op": "favorite",
+   "input": {
+    "karma": 0,
+    "context": 0.6,
+    "lastRecommendedAt": null,
+    "now": 1768415400000
+   },
+   "expected": 0
+  }
+ ]
+}

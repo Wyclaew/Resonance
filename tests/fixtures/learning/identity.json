@@ -1,0 +1,566 @@
+{
+ "learningVersion": 2,
+ "cases": [
+  {
+   "name": "Aurora Lane / Mira Vale",
+   "op": "identity",
+   "input": {
+    "title": "Aurora Lane",
+    "artist": "Mira Vale",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "miravale",
+    "effectiveArtist": "Mira Vale",
+    "tasteArtist": "miravale",
+    "songCore": "aurora lane",
+    "normKey": "auroralanemiravale",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Aurora Lane (Official Video) / MiraValeVEVO",
+   "op": "identity",
+   "input": {
+    "title": "Aurora Lane (Official Video)",
+    "artist": "MiraValeVEVO",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "miravale",
+    "effectiveArtist": "MiraValeVEVO",
+    "tasteArtist": "miravale",
+    "songCore": "aurora lane",
+    "normKey": "auroralanemiravalevevo",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Mira Vale - Aurora Lane [HD] / Global Music TV",
+   "op": "identity",
+   "input": {
+    "title": "Mira Vale - Aurora Lane [HD]",
+    "artist": "Global Music TV",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "globalmusictv",
+    "effectiveArtist": "Mira Vale",
+    "tasteArtist": "miravale",
+    "songCore": "aurora lane mira vale",
+    "normKey": "miravaleauroralaneglobalmusictv",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Aurora Lane - Remastered 2019 / Mira Vale",
+   "op": "identity",
+   "input": {
+    "title": "Aurora Lane - Remastered 2019",
+    "artist": "Mira Vale",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "miravale",
+    "effectiveArtist": "Aurora Lane",
+    "tasteArtist": "miravale",
+    "songCore": "2019 aurora lane",
+    "normKey": "auroralaneremastered2019miravale",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Aurora Lane - Live at Harbor / Mira Vale",
+   "op": "identity",
+   "input": {
+    "title": "Aurora Lane - Live at Harbor",
+    "artist": "Mira Vale",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "miravale",
+    "effectiveArtist": "Aurora Lane",
+    "tasteArtist": "miravale",
+    "songCore": "at aurora harbor lane",
+    "normKey": "auroralaneliveatharbormiravale",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Aurora Lane / Mira Vale - Topic",
+   "op": "identity",
+   "input": {
+    "title": "Aurora Lane",
+    "artist": "Mira Vale - Topic",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "miravale",
+    "effectiveArtist": "Mira Vale - Topic",
+    "tasteArtist": "miravale",
+    "songCore": "aurora lane",
+    "normKey": "auroralanemiravaletopic",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "IŞIK ÇINAR - Gece Yolu / netd müzik",
+   "op": "identity",
+   "input": {
+    "title": "IŞIK ÇINAR - Gece Yolu",
+    "artist": "netd müzik",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "netdmüzik",
+    "effectiveArtist": "IŞIK ÇINAR",
+    "tasteArtist": "işikçinar",
+    "songCore": "gece işik yolu çinar",
+    "normKey": "işikçinargeceyolunetdmüzik",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Gece Yolu / Işık Çınar",
+   "op": "identity",
+   "input": {
+    "title": "Gece Yolu",
+    "artist": "Işık Çınar",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "işikçinar",
+    "effectiveArtist": "Işık Çınar",
+    "tasteArtist": "işikçinar",
+    "songCore": "gece yolu",
+    "normKey": "geceyoluişıkçınar",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Gece Yolu / ıŞık çınar Official",
+   "op": "identity",
+   "input": {
+    "title": "Gece Yolu",
+    "artist": "ıŞık çınar Official",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "işikçinar",
+    "effectiveArtist": "ıŞık çınar Official",
+    "tasteArtist": "işikçinar",
+    "songCore": "gece yolu",
+    "normKey": "geceyoluışıkçınarofficial",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "İnci Su — Deniz / Poll Production",
+   "op": "identity",
+   "input": {
+    "title": "İnci Su — Deniz",
+    "artist": "Poll Production",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "pollproduction",
+    "effectiveArtist": "İnci Su",
+    "tasteArtist": "incisu",
+    "songCore": "deniz inci su",
+    "normKey": "incisudenizpollproduction",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Deniz (sped up) / INCI SU",
+   "op": "identity",
+   "input": {
+    "title": "Deniz (sped up)",
+    "artist": "INCI SU",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "incisu",
+    "effectiveArtist": "INCI SU",
+    "tasteArtist": "incisu",
+    "songCore": "deniz",
+    "normKey": "denizincisu",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Red Fox x Blue Owl - Night / Label Co",
+   "op": "identity",
+   "input": {
+    "title": "Red Fox x Blue Owl - Night",
+    "artist": "Label Co",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "labelco",
+    "effectiveArtist": "Red Fox x Blue Owl",
+    "tasteArtist": "redfoxxblueowl",
+    "songCore": "blue fox night owl red",
+    "normKey": "redfoxxblueowlnightlabelco",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Summer Mix 2024 / DJ Someone",
+   "op": "identity",
+   "input": {
+    "title": "Summer Mix 2024",
+    "artist": "DJ Someone",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "djsomeone",
+    "effectiveArtist": "DJ Someone",
+    "tasteArtist": "djsomeone",
+    "songCore": "2024 summer",
+    "normKey": "summermix2024djsomeone",
+    "likelySong": false
+   }
+  },
+  {
+   "name": "Remix of Us / The Hours",
+   "op": "identity",
+   "input": {
+    "title": "Remix of Us",
+    "artist": "The Hours",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "thehours",
+    "effectiveArtist": "The Hours",
+    "tasteArtist": "thehours",
+    "songCore": "of us",
+    "normKey": "remixofusthehours",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Episode 12: talk / Some Podcast",
+   "op": "identity",
+   "input": {
+    "title": "Episode 12: talk",
+    "artist": "Some Podcast",
+    "durationMs": 1500000
+   },
+   "expected": {
+    "artistKey": "somepodcast",
+    "effectiveArtist": "Some Podcast",
+    "tasteArtist": "somepodcast",
+    "songCore": "12 episode talk",
+    "normKey": "episode12talksomepodcast",
+    "likelySong": false
+   }
+  },
+  {
+   "name": "Long Song / Band",
+   "op": "identity",
+   "input": {
+    "title": "Long Song",
+    "artist": "Band",
+    "durationMs": 541000
+   },
+   "expected": {
+    "artistKey": "band",
+    "effectiveArtist": "Band",
+    "tasteArtist": "band",
+    "songCore": "long",
+    "normKey": "longsongband",
+    "likelySong": false
+   }
+  },
+  {
+   "name": "Short / Band",
+   "op": "identity",
+   "input": {
+    "title": "Short",
+    "artist": "Band",
+    "durationMs": 39000
+   },
+   "expected": {
+    "artistKey": "band",
+    "effectiveArtist": "Band",
+    "tasteArtist": "band",
+    "songCore": "short",
+    "normKey": "shortband",
+    "likelySong": false
+   }
+  },
+  {
+   "name": "Unknown Length / Band",
+   "op": "identity",
+   "input": {
+    "title": "Unknown Length",
+    "artist": "Band",
+    "durationMs": 0
+   },
+   "expected": {
+    "artistKey": "band",
+    "effectiveArtist": "Band",
+    "tasteArtist": "band",
+    "songCore": "length unknown",
+    "normKey": "unknownlengthband",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "24 Hours / Sky",
+   "op": "identity",
+   "input": {
+    "title": "24 Hours",
+    "artist": "Sky",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "sky",
+    "effectiveArtist": "Sky",
+    "tasteArtist": "sky",
+    "songCore": "24 hours",
+    "normKey": "24hourssky",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "10 Hours of Rain / Noise",
+   "op": "identity",
+   "input": {
+    "title": "10 Hours of Rain",
+    "artist": "Noise",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "noise",
+    "effectiveArtist": "Noise",
+    "tasteArtist": "noise",
+    "songCore": "10 hours of rain",
+    "normKey": "10hoursofrainnoise",
+    "likelySong": false
+   }
+  },
+  {
+   "name": "   / ",
+   "op": "identity",
+   "input": {
+    "title": "  ",
+    "artist": "",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "",
+    "effectiveArtist": "",
+    "tasteArtist": "",
+    "songCore": "",
+    "normKey": "",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Ünlü Şarkı | Ayşe Göl / Ayşe Göl Resmi",
+   "op": "identity",
+   "input": {
+    "title": "Ünlü Şarkı | Ayşe Göl",
+    "artist": "Ayşe Göl Resmi",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "ayşegöl",
+    "effectiveArtist": "Ayşe Göl Resmi",
+    "tasteArtist": "ayşegöl",
+    "songCore": "ünlü şarkı",
+    "normKey": "ünlüşarkıayşegölayşegölresmi",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Ночь / Группа",
+   "op": "identity",
+   "input": {
+    "title": "Ночь",
+    "artist": "Группа",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "группа",
+    "effectiveArtist": "Группа",
+    "tasteArtist": "группа",
+    "songCore": "ночь",
+    "normKey": "ночьгруппа",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "夜の歌 / 歌手",
+   "op": "identity",
+   "input": {
+    "title": "夜の歌",
+    "artist": "歌手",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "歌手",
+    "effectiveArtist": "歌手",
+    "tasteArtist": "歌手",
+    "songCore": "夜の歌",
+    "normKey": "夜の歌歌手",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Ночь моя / Группа",
+   "op": "identity",
+   "input": {
+    "title": "Ночь моя",
+    "artist": "Группа",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "группа",
+    "effectiveArtist": "Группа",
+    "tasteArtist": "группа",
+    "songCore": "моя ночь",
+    "normKey": "ночьмоягруппа",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Утро / Группа",
+   "op": "identity",
+   "input": {
+    "title": "Утро",
+    "artist": "Группа",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "группа",
+    "effectiveArtist": "Группа",
+    "tasteArtist": "группа",
+    "songCore": "утро",
+    "normKey": "утрогруппа",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "🎵 / Emoji",
+   "op": "identity",
+   "input": {
+    "title": "🎵",
+    "artist": "Emoji",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "emoji",
+    "effectiveArtist": "Emoji",
+    "tasteArtist": "emoji",
+    "songCore": "🎵",
+    "normKey": "emoji",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "The Song (Official Video) / Mira Vale",
+   "op": "identity",
+   "input": {
+    "title": "The Song (Official Video)",
+    "artist": "Mira Vale",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "miravale",
+    "effectiveArtist": "Mira Vale",
+    "tasteArtist": "miravale",
+    "songCore": "the song",
+    "normKey": "thesongmiravale",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Güneş Ft. Uzay - Yol (Official) / Plak Evi",
+   "op": "identity",
+   "input": {
+    "title": "Güneş Ft. Uzay - Yol (Official)",
+    "artist": "Plak Evi",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "plakevi",
+    "effectiveArtist": "Güneş Ft. Uzay",
+    "tasteArtist": "güneş",
+    "songCore": "güneş uzay yol",
+    "normKey": "güneşftuzayyolplakevi",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "İSTANBUL / Biri",
+   "op": "identity",
+   "input": {
+    "title": "İSTANBUL",
+    "artist": "Biri",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "biri",
+    "effectiveArtist": "Biri",
+    "tasteArtist": "biri",
+    "songCore": "istanbul",
+    "normKey": "istanbulbiri",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Istanbul / Biri",
+   "op": "identity",
+   "input": {
+    "title": "Istanbul",
+    "artist": "Biri",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "biri",
+    "effectiveArtist": "Biri",
+    "tasteArtist": "biri",
+    "songCore": "istanbul",
+    "normKey": "istanbulbiri",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Song - Tiësto Remix / Mira Vale",
+   "op": "identity",
+   "input": {
+    "title": "Song - Tiësto Remix",
+    "artist": "Mira Vale",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "miravale",
+    "effectiveArtist": "Song",
+    "tasteArtist": "miravale",
+    "songCore": "sto ti",
+    "normKey": "songtistoremixmiravale",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "ﬁne line / Ｆｕｌｌ Ｗｉｄｔｈ",
+   "op": "identity",
+   "input": {
+    "title": "ﬁne line",
+    "artist": "Ｆｕｌｌ Ｗｉｄｔｈ",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "fullwidth",
+    "effectiveArtist": "Ｆｕｌｌ Ｗｉｄｔｈ",
+    "tasteArtist": "fullwidth",
+    "songCore": "line ne",
+    "normKey": "neline",
+    "likelySong": true
+   }
+  }
+ ]
+}

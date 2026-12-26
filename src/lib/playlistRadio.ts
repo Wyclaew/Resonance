@@ -4,25 +4,35 @@ import { isBlocked, loadBlockedArtists } from "./blocked";
 import { getDb } from "./db";
 import { filterQueries } from "./filters";
 import {
-  artistScore,
+  isLikelySong,
+  LIST_DISLIKED_SCORE,
+  listArtistScore,
+  listArtistWeight,
+  listFit,
+  shuffledBy,
+  songCore,
+  takeInTurns,
+  tasteArtist,
+  weightedOrder,
+} from "./learning";
+import {
   buildPlaylistTaste,
-  candidateFit,
   getPlaylistStyle,
   hasStyle,
   isRealPlaylist,
-  learnedWeight,
   type PlaylistStyle,
 } from "./playlistProfile";
+import { loadRecBlocks } from "./recBlocks";
 import {
   dislikedCores,
   getRecommendations,
-  isLikelySong,
+  recentlyRecommended,
   recordRecommended,
-  shuffleArray,
-  songCore,
+  SourcesUnreachable,
   type Recommendation,
   type RecommendOpts,
 } from "./recommender";
+import { newSeed } from "./shuffle";
 import { dropKnownMisfits } from "./styleGate";
 import { noteGenrePool } from "./tags";
 
@@ -49,10 +59,9 @@ const PER_ARTIST = 2;
 const STYLE_POOL_SEEDS = 3;
 const STYLE_MINE_SEEDS = 2;
 const STYLE_LEARNED_SEEDS = 1;
-const REPEAT_BLOCK_DAYS = 14;
-const DISLIKED_SCORE = -2;
 const MAX_STYLE_QUERIES = 3;
 const RADIO_WAVE = 3;
+const WEIGHT_FLOOR = 0.05;
 
 /** Bu oturumda tohum olmuş parçalar — sıradaki besleme FARKLI tohumlarla gelsin. */
 const usedSeeds = new Map<string, Set<string>>();
@@ -87,22 +96,18 @@ export async function recommendFor(
     }
   } catch (e) {
     console.error("[resonance] liste radyosu başarısız:", e);
+    if (styled && e instanceof SourcesUnreachable) throw e;
   }
   return styled ? [] : getRecommendations(opts);
 }
 
-function weightedOrder<T>(items: T[], weight: (x: T) => number): T[] {
-  return items
-    .map((x) => ({
-      x,
-      key: -Math.log(Math.random() || 1e-9) / Math.max(0.05, weight(x)),
-    }))
-    .sort((a, b) => a.key - b.key)
-    .map((e) => e.x);
+interface Failures {
+  tried: number;
+  failed: number;
 }
 
 /** Listenin tarz havuzu: serbest tarzlar + filtre sorguları. */
-async function stylePool(style: PlaylistStyle): Promise<Track[]> {
+async function stylePool(style: PlaylistStyle, failures: Failures): Promise<Track[]> {
   const queries = [
     ...style.styles
       .map((s) => ({ query: s.trim(), ids: [] as string[] }))
@@ -111,11 +116,13 @@ async function stylePool(style: PlaylistStyle): Promise<Track[]> {
   ].slice(0, MAX_STYLE_QUERIES);
   const waves = await Promise.all(
     queries.map(async ({ query, ids }) => {
+      failures.tried += 1;
       try {
         const pool = await invoke<Track[]>("music_genre_pool", { query, limit: 60 });
         void noteGenrePool(ids, pool);
         return pool;
       } catch (e) {
+        failures.failed += 1;
         console.error("[resonance] tarz havuzu alınamadı:", query, e);
         return [] as Track[];
       }
@@ -129,9 +136,10 @@ async function stylePool(style: PlaylistStyle): Promise<Track[]> {
   });
 }
 
-async function fetchRadios(seeds: Seed[]): Promise<Track[][]> {
+async function fetchRadios(seeds: Seed[], failures: Failures): Promise<Track[][]> {
   const radios: Track[][] = [];
   // Aynı anda en fazla 3 yt-dlp (throttle sınırı eşzamanlılıkta).
+  failures.tried += seeds.length;
   for (let i = 0; i < seeds.length; i += RADIO_WAVE) {
     const wave = await Promise.all(
       seeds.slice(i, i + RADIO_WAVE).map((s) =>
@@ -139,6 +147,7 @@ async function fetchRadios(seeds: Seed[]): Promise<Track[][]> {
           videoId: s.sourceId,
           limit: PER_RADIO,
         }).catch((e) => {
+          failures.failed += 1;
           console.error("[resonance] liste radyosu açılamadı:", s.artist, e);
           return [] as Track[];
         })
@@ -149,15 +158,19 @@ async function fetchRadios(seeds: Seed[]): Promise<Track[][]> {
   return radios;
 }
 
-async function playlistRecommendations(
+/** Yalnız listenin kendi kaynakları; genel motora düşmez, kayıt yazmaz. */
+export async function playlistRecommendations(
   opts: RecommendOpts
 ): Promise<Recommendation[]> {
   const playlistId = opts.playlistId;
   const excludeCores = opts.excludeCores ?? new Set<string>();
   const db = await getDb();
+  const seed = newSeed();
+  const now = Date.now();
+  const failures: Failures = { tried: 0, failed: 0 };
   const style = getPlaylistStyle(playlistId);
   const styled = hasStyle(style);
-  const [taste, nameRows, rows] = await Promise.all([
+  const [taste, nameRows, rows, blocks] = await Promise.all([
     buildPlaylistTaste(playlistId),
     db.select<{ name: string }[]>(`SELECT name FROM playlists WHERE id = $1`, [
       playlistId,
@@ -172,58 +185,55 @@ async function playlistRecommendations(
          AND t.source = 'youtube' AND t.title <> ''`,
       [playlistId]
     ),
+    loadRecBlocks(now),
     loadBlockedArtists(),
   ] as const);
   if (rows.length === 0 && !styled) return [];
   const listName = nameRows[0]?.name ?? "";
 
   const inList = new Set(rows.map((r) => r.id));
-  const listCores = new Set(rows.map((r) => songCore(r.title, r.artist)));
-  const listArtists = new Set(rows.map((r) => r.artist.toLowerCase()));
-  const disliked = (artist: string) =>
-    artistScore(taste, artist) <= DISLIKED_SCORE;
+  const listArtists = new Set(rows.map((r) => tasteArtist(r.title, r.artist)));
+  type Song = { title: string; artist: string };
+  const disliked = (t: Song) => listArtistScore(taste, t) <= LIST_DISLIKED_SCORE;
 
   const seeds: Seed[] = [];
   const seedArtists = new Set<string>();
-  const pushSeed = (sourceId: string, artist: string): boolean => {
-    const a = artist.toLowerCase();
-    if (!sourceId || seedArtists.has(a) || isBlocked(artist) || disliked(artist)) {
-      return false;
-    }
+  const pushSeed = (sourceId: string, t: Song): boolean => {
+    const a = tasteArtist(t.title, t.artist);
+    if (!sourceId || seedArtists.has(a) || isBlocked(t.artist) || disliked(t)) return false;
     seedArtists.add(a);
-    seeds.push({ sourceId, artist });
+    seeds.push({ sourceId, artist: t.artist });
     return true;
   };
+  const drawRows = (from: ListRow[], tag: string, weight: (x: ListRow) => number) =>
+    weightedOrder(from, `${seed}|${tag}`, (x) => x.id, weight, WEIGHT_FLOOR);
+  const ownWeight = (x: ListRow) => x.weight * listArtistWeight(taste, x);
 
   const asked = opts.seedTrack;
-  if (asked) pushSeed(asked.sourceId, asked.artist);
+  if (asked) pushSeed(asked.sourceId, { title: "", artist: asked.artist });
 
   let pool: Track[] = [];
   if (styled) {
-    pool = (await stylePool(style)).filter((t) => isLikelySong(t));
+    pool = (await stylePool(style, failures)).filter((t) => isLikelySong(t));
     pool = await dropKnownMisfits(playlistId, pool);
-    const poolArtists = new Set(pool.map((t) => t.artist.toLowerCase()));
-    for (const t of shuffleArray(pool)) {
+    const poolArtists = new Set(pool.map((t) => tasteArtist(t.title, t.artist)));
+    for (const t of shuffledBy(pool, `${seed}|pool`, (x) => x.id)) {
       if (seeds.length >= STYLE_POOL_SEEDS + (asked ? 1 : 0)) break;
-      pushSeed(t.sourceId, t.artist);
+      pushSeed(t.sourceId, t);
     }
     let mine = 0;
-    for (const r of weightedOrder(
-      rows.filter((r) => poolArtists.has(r.artist.toLowerCase())),
-      (x) => x.weight * learnedWeight(taste, x.artist)
-    )) {
+    const inPool = rows.filter((r) => poolArtists.has(tasteArtist(r.title, r.artist)));
+    for (const r of drawRows(inPool, "mine", ownWeight)) {
       if (mine >= STYLE_MINE_SEEDS) break;
-      if (pushSeed(r.source_id, r.artist)) mine++;
+      if (pushSeed(r.source_id, r)) mine++;
     }
     // Havuzla kesişmese bile bu listede en çok tutan sanatçı: tarz ad veriyor,
     // profil tadını veriyor.
     let learned = 0;
-    for (const r of weightedOrder(
-      rows.filter((r) => artistScore(taste, r.artist) > 1),
-      (x) => learnedWeight(taste, x.artist)
-    )) {
+    const loved = rows.filter((r) => listArtistScore(taste, r) > 1);
+    for (const r of drawRows(loved, "learned", (x) => listArtistWeight(taste, x))) {
       if (learned >= STYLE_LEARNED_SEEDS) break;
-      if (pushSeed(r.source_id, r.artist)) learned++;
+      if (pushSeed(r.source_id, r)) learned++;
     }
   } else {
     let used = usedSeeds.get(playlistId);
@@ -232,94 +242,82 @@ async function playlistRecommendations(
       usedSeeds.set(playlistId, used);
     }
     const usedNow = used;
-    for (const r of weightedOrder(
-      rows.filter((r) => !usedNow.has(r.source_id)),
-      (x) => x.weight * learnedWeight(taste, x.artist)
-    )) {
+    for (const r of drawRows(rows.filter((x) => !usedNow.has(x.source_id)), "seed", ownWeight)) {
       if (seeds.length >= SEEDS) break;
-      if (pushSeed(r.source_id, r.artist)) usedNow.add(r.source_id);
+      if (pushSeed(r.source_id, r)) usedNow.add(r.source_id);
     }
   }
-  if (seeds.length === 0 && pool.length === 0) return [];
+  if (seeds.length === 0 && pool.length === 0) {
+    if (failures.tried > 0 && failures.failed === failures.tried) throw new SourcesUnreachable();
+    return [];
+  }
 
-  const since = Date.now() - REPEAT_BLOCK_DAYS * 24 * 3600 * 1000;
-  const recentRows = await db.select<{ track_id: string }[]>(
-    `SELECT DISTINCT track_id FROM recommendation_history
-     WHERE recommended_at > $1`,
-    [since]
-  );
-  const recent = new Set(recentRows.map((r) => r.track_id));
-
+  const recent = await recentlyRecommended(now, true);
   const radios = await Promise.all(
-    (await fetchRadios(seeds)).map((tracks) => dropKnownMisfits(playlistId, tracks))
+    (await fetchRadios(seeds, failures)).map((tracks) => dropKnownMisfits(playlistId, tracks))
   );
-  const fit = (t: Track) =>
-    candidateFit(taste, {
-      title: t.title,
-      artist: t.artist,
-      durationMs: t.durationMs,
-    });
-  const shuffledPool = weightedOrder(pool, fit);
-  const half = Math.ceil(shuffledPool.length / 2);
+  if (failures.failed === failures.tried) throw new SourcesUnreachable();
+  const byFit = (tracks: Track[], tag: string) =>
+    weightedOrder(tracks, `${seed}|${tag}`, (x) => x.id, (x) => listFit(taste, x), WEIGHT_FLOOR);
   // Havuz İKİ kaynak: radyolar kaysa bile her turda tarz garanti.
+  const mixed = byFit(pool, "mix");
+  const half = Math.ceil(mixed.length / 2);
   const streams: { seed: string; tracks: Track[] }[] = [
-    { seed: listName, tracks: shuffledPool.slice(0, half) },
-    { seed: listName, tracks: shuffledPool.slice(half) },
+    { seed: listName, tracks: mixed.slice(0, half) },
+    { seed: listName, tracks: mixed.slice(half) },
     ...radios.map((tracks, i) => ({
       seed: seeds[i]?.artist ?? listName,
-      tracks: weightedOrder(tracks, fit),
+      tracks: byFit(tracks, seeds[i]?.sourceId ?? String(i)),
     })),
   ].filter((s) => s.tracks.length > 0);
 
-  const out: Recommendation[] = [];
-  // Açıkça beğenilmeyen şarkılar liste radyosunda da gelmesin.
-  const takenCores = await dislikedCores();
+  // Kesin dışlama: listede var, beğenilmedi, ertelendi, "bu listede önerme".
+  const takenCores = new Set<string>([
+    ...rows.map((r) => songCore(r.title, r.artist)),
+    ...excludeCores,
+    ...(await dislikedCores()),
+    ...blocks.snoozed.keys(),
+    ...(blocks.byList.get(playlistId) ?? []),
+  ]);
   const perArtist = new Map<string, number>();
-
-  const pick = (allowRecent: boolean) => {
-    const cursors = streams.map(() => 0);
-    let progressed = true;
-    while (out.length < opts.limit && progressed) {
-      progressed = false;
-      for (let i = 0; i < streams.length && out.length < opts.limit; i++) {
-        const { seed, tracks } = streams[i];
-        while (cursors[i] < tracks.length) {
-          const r = tracks[cursors[i]++];
-          const core = songCore(r.title, r.artist);
-          const a = r.artist.toLowerCase();
-          if (
-            inList.has(r.id) ||
-            opts.excludeIds.has(r.id) ||
-            taste.skippedTracks.has(r.id) ||
-            (!allowRecent && recent.has(r.id)) ||
-            listCores.has(core) ||
-            excludeCores.has(core) ||
-            takenCores.has(core) ||
-            isBlocked(r.artist) ||
-            disliked(r.artist) ||
-            (perArtist.get(a) ?? 0) >= PER_ARTIST ||
-            !isLikelySong(r)
-          ) {
-            continue;
-          }
-          takenCores.add(core);
-          perArtist.set(a, (perArtist.get(a) ?? 0) + 1);
-          out.push({
-            ...r,
-            recSource: "youtube",
-            seedArtist: seed,
-            reason: listArtists.has(a)
-              ? { key: "rec.fromPlaylist", seed: listName }
-              : { key: "rec.newDiscovery", seed: listName, artist: r.artist },
-          });
-          progressed = true;
-          break;
-        }
-      }
+  const accept = (r: Track, allowRecent: boolean): boolean => {
+    const core = songCore(r.title, r.artist);
+    const a = tasteArtist(r.title, r.artist);
+    if (
+      inList.has(r.id) ||
+      opts.excludeIds.has(r.id) ||
+      taste.skippedTracks.has(r.id) ||
+      (!allowRecent && recent.has(r.id)) ||
+      takenCores.has(core) ||
+      isBlocked(r.artist) ||
+      disliked(r) ||
+      (perArtist.get(a) ?? 0) >= PER_ARTIST ||
+      !isLikelySong(r)
+    ) {
+      return false;
     }
+    takenCores.add(core);
+    perArtist.set(a, (perArtist.get(a) ?? 0) + 1);
+    return true;
   };
 
-  pick(false);
-  if (styled && out.length < opts.limit) pick(true);
+  const out: Recommendation[] = [];
+  for (const allowRecent of styled ? [false, true] : [false]) {
+    const picks = takeInTurns(
+      streams.map((s) => s.tracks),
+      opts.limit - out.length,
+      (r) => accept(r, allowRecent)
+    );
+    for (const { item: r, stream } of picks) {
+      out.push({
+        ...r,
+        recSource: "youtube",
+        seedArtist: streams[stream].seed,
+        reason: listArtists.has(tasteArtist(r.title, r.artist))
+          ? { key: "rec.fromPlaylist", seed: listName }
+          : { key: "rec.newDiscovery", seed: listName, artist: r.artist },
+      });
+    }
+  }
   return out;
 }

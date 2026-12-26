@@ -1,4 +1,4 @@
-import { shuffleArray } from "./recommender";
+import { shuffleArray } from "./shuffle";
 import type { TrKey } from "./i18n";
 
 // ═══════════════════════════════════════════════════════════════════════════

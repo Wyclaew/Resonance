@@ -55,6 +55,7 @@ beforeEach(async () => {
   resetDb();
   net.onLine = true;
   for (const k of Object.keys(handlers)) delete handlers[k];
+  handlers.music_genre_pool = () => []; // geçmişi boş oturumda başlangıç havuzu istenir
   useAppStore.setState({ idle: false });
   useSettingsStore.setState({
     queueEndBehavior: "recommend",

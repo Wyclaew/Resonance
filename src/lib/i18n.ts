@@ -403,6 +403,7 @@ const tr = {
     "Henüz veri yok. Bir şarkı arayıp çalmaya, çalma listeleri oluşturup oy vermeye başla — algoritma hangi gün ve saatte neyi sevdiğini öğrenip burayı sana göre dolduracak.",
   "home.smartShuffleHint": "Bu listeden akıllı karışık başlat (öneriler serpiştirilir)",
   "home.noData": "Yeterli veri yok — birkaç şarkıya oy vererek başla",
+  "discover.unreachable": "Öneri kaynağına ulaşılamadı, bağlantını kontrol et",
 
   // — Arama
   "search.placeholder": "Ne dinlemek istersin?",
@@ -718,6 +719,7 @@ const tr = {
   "rec.contextual": "{day} bu saatlerde {seed} seviyorsun",
   "rec.favorite": "{day} bu saatlerde sevdiğin bir parça",
   "rec.fromPlaylist": "{seed} listendeki sanatçılardan biri",
+  "rec.starter": "Başlangıç seçkisi: dinledikçe sana göre şekillenir",
 
   // — Günler
   "day.0": "Pazar",
@@ -1288,6 +1290,7 @@ const en: Record<TrKey, string> = {
     "No data yet. Start by searching for a track, creating playlists and voting — the algorithm will learn what you like on each day and hour, and fill this page for you.",
   "home.smartShuffleHint": "Start smart shuffle from this playlist (picks mixed in)",
   "home.noData": "Not enough data yet — start by voting on a few tracks",
+  "discover.unreachable": "Couldn't reach the music source, check your connection",
 
   "search.placeholder": "What do you want to listen to?",
   "search.tauriOnly": "Search only works inside the app (not the web preview).",
@@ -1583,6 +1586,7 @@ const en: Record<TrKey, string> = {
   "rec.contextual": "You like {seed} around this time on {day}",
   "rec.favorite": "A track you love around this time on {day}",
   "rec.fromPlaylist": "One of the artists in your {seed} playlist",
+  "rec.starter": "Starter pick: it adapts as you listen",
 
   "day.0": "Sunday",
   "day.1": "Monday",

@@ -3,14 +3,17 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { calls, handlers } from "./fakes/tauri";
 import { resetDb, rows, run } from "./fakes/sql";
-import { acceptanceBoost, buildAcceptance } from "../src/lib/acceptance";
+import { acceptanceRate, buildAcceptance } from "../src/lib/acceptance";
 import { filterQueries } from "../src/lib/filters";
 import { recordPlay } from "../src/lib/history";
-import { loadPlaylistStyles, setPlaylistStyle } from "../src/lib/playlistProfile";
+import { buildPlaylistTaste, loadPlaylistStyles, setPlaylistStyle } from "../src/lib/playlistProfile";
 import { recommendFor } from "../src/lib/playlistRadio";
-import { buildSignals } from "../src/lib/recommender";
+import { blockInPlaylist, LIST_PRIOR_PREFIX, snoozeSong } from "../src/lib/recBlocks";
+import { buildSignals, getRecommendations, SourcesUnreachable } from "../src/lib/recommender";
+import { setSetting } from "../src/lib/settings";
+import { loadMood, moodMultiplier, topStyles } from "../src/lib/mood";
 import { passesStyle } from "../src/lib/styleGate";
-import { artistRank, energyBounds, energyOf, playWeight, type PlayRow } from "../src/lib/tasteCore";
+import { energyBounds, energyOf, playWeight, type PlayRow } from "../src/lib/tasteCore";
 import { bumpTasteEpoch } from "../src/lib/tasteParams";
 import { usePlayerStore as player } from "../src/store/usePlayerStore";
 import type { QueueItem, Track } from "../src/types";
@@ -73,7 +76,7 @@ beforeEach(() => {
 test("zevk kuralı: kendi listeni dinlemek 0, öneriye tepki sayılır", () => {
   const styled = '{"filters":["calm"],"styles":[],"isolate":true}';
   const row = (o: Partial<PlayRow>): PlayRow => ({
-    track_id: "x", artist: "A", ms_played: 190_000, duration_ms: 200_000, played_at: 1, hour: 1,
+    track_id: "x", title: "X", artist: "A", ms_played: 190_000, duration_ms: 200_000, played_at: 1, hour: 1,
     dow: 1, context: null, playlist_id: null, is_rec: 0, was_rec: null, in_list: null, style_json: null, ...o,
   });
   const skip = { ms_played: 2000 };
@@ -123,8 +126,8 @@ test("sırası gelmeyen öneri 'tutmadı' sayılmaz, filtreyle dinlenen sayılı
     }
   }
   await buildAcceptance(true);
-  assert.equal(acceptanceBoost("Waiting"), 1);
-  assert.ok(acceptanceBoost("Good") > 1.5);
+  assert.equal(acceptanceRate("Waiting"), null);
+  assert.equal(acceptanceRate("Good"), 1);
 });
 
 test("liste önerisi gerçek şemada çalışır ve listeyle birlikte kaydedilir", async () => {
@@ -219,9 +222,77 @@ test("'böyle devam et' tarzlı listede liste motorunda kalır", async () => {
   assert.ok(calls.some((c) => c.cmd === "music_radio" && c.args.videoId === "vcur"));
 });
 
-test("sanatçı sıralaması: tamamlanan öne, atlanan geriye", () => {
-  const good = artistRank({ plays: 10, completes: 9, recent: 0 }, 1, 1.5, 0.7);
-  const bad = artistRank({ plays: 10, completes: 1, recent: 0 }, 1, 0.5, 0.7);
-  const tired = artistRank({ plays: 10, completes: 9, recent: 20 }, 1, 1.5, 0.7);
-  assert.ok(good > tired && tired > bad);
+const discover = (over: object = {}) =>
+  getRecommendations({ ...recOpts("__discovery__"), useLibrary: false, limit: 8, ...over });
+let made = 0;
+const fresh = (n: number) => Array.from({ length: n }, () => track(`new${made++}`));
+
+test("yeni kullanıcı: hiç geçmiş yokken Keşfet boş dönmez", async () => {
+  handlers.music_genre_pool = () => fresh(20);
+  const recs = await discover();
+  assert.equal(recs.length, 8);
+  assert.ok(recs.every((r) => r.reason.key === "rec.starter" && !r.seedArtist));
+  assert.equal(new Set(recs.map((r) => r.artist)).size, 8);
+});
+
+test("hiçbir kaynağa ulaşılamayınca 'sonuç yok' değil, bağlantı hatası", async () => {
+  handlers.music_genre_pool = () => { throw new Error("ağ yok"); };
+  handlers.music_radio = () => { throw new Error("ağ yok"); };
+  await assert.rejects(discover(), SourcesUnreachable);
+  addList("p1", { filters: ["calm"], styles: [], isolate: true }, [track(1)]);
+  await loadPlaylistStyles();
+  await assert.rejects(recommendFor(recOpts("p1")), SourcesUnreachable);
+});
+
+test("sırası gelmemiş öneri kısa, duyulan uzun süre bekler", async () => {
+  const old = Date.now() - 10 * 86_400_000;
+  for (const id of ["heard", "waiting"]) {
+    addTrack(track(id));
+    run("INSERT INTO recommendation_history (track_id, recommended_at, uid, updated_at) VALUES (?, ?, ?, 1)", `youtube:v${id}`, old, id);
+  }
+  addPlay(track("heard"), { at: old + 1000, rec: 1 });
+  handlers.music_genre_pool = () => [track("heard"), track("waiting")];
+  handlers.music_radio = () => [track("heard"), track("waiting")];
+  assert.deepEqual((await discover()).map((r) => r.id), ["youtube:vwaiting"]);
+});
+
+test("ertelenen ve listede istenmeyen şarkı, başka yüklemesiyle de gelmez", async () => {
+  addList("p1", null, [track(1)]);
+  await loadPlaylistStyles();
+  await snoozeSong(track("s"));
+  await blockInPlaylist("p1", track("b"));
+  const pool = [track("s"), { ...track("s2"), title: "Song s (Official Video)" }, track("b"), track("ok")];
+  handlers.music_genre_pool = () => pool;
+  handlers.music_radio = () => pool;
+  // Tekrar engeli araya girmesin: burada yalnız kullanıcının kararları sınanıyor.
+  const forget = () => run("DELETE FROM recommendation_history");
+  assert.deepEqual((await discover()).map((r) => r.sourceId).sort(), ["vb", "vok"]);
+  forget();
+  assert.deepEqual((await recommendFor(recOpts("p1"))).map((r) => r.sourceId), ["vok"]);
+  await snoozeSong(track("s"), 0);
+  forget();
+  assert.ok((await discover()).some((r) => r.title.startsWith("Song s")));
+});
+
+test("telefonun eski liste sayacı liste zevkinin başlangıcı olur", async () => {
+  addList("p9", null, [track(1)]);
+  await setSetting(`${LIST_PRIOR_PREFIX}p9`, JSON.stringify({ at: Date.now(), artists: { Eski: 4 } }));
+  const taste = await buildPlaylistTaste("p9");
+  assert.ok(Math.abs(taste.artists.get("eski")! - 4) < 1e-3);
+});
+
+test("oturum modu geçmişten türetilir: uygulama kapansa da sürer", async () => {
+  await recordPlay(track("m1"), 190_000, null, null, { isRec: true, seedArtist: "Tutan" });
+  await recordPlay(track("m2"), 2000, null, null, { isRec: true, seedArtist: "Tutmayan" });
+  await loadMood();
+  assert.equal(moodMultiplier("TUTAN"), 2);
+  assert.equal(moodMultiplier("Tutmayan"), 0.5);
+  assert.deepEqual(topStyles(), ["tutan"]);
+});
+
+test("kanal ile başlıktaki sanatçı aynı kanıtı paylaşır", async () => {
+  addPlay({ ...track("k1", "Büyük Plak"), title: "Can Deniz - Gece" }, { rec: 1 });
+  const s = await buildSignals(30);
+  assert.ok(s.evidence.get("candeniz")!.plays > 0);
+  assert.ok(s.artistAffinity.get("Can Deniz")! > 0);
 });

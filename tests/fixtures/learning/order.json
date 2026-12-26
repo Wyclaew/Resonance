@@ -1,0 +1,328 @@
+{
+ "learningVersion": 2,
+ "cases": [
+  {
+   "name": "ağırlıklı sıra",
+   "op": "order",
+   "input": {
+    "seed": "s",
+    "items": [
+     {
+      "id": "id0",
+      "weight": 4
+     },
+     {
+      "id": "id1",
+      "weight": 1
+     },
+     {
+      "id": "id2",
+      "weight": 0
+     },
+     {
+      "id": "id3",
+      "weight": 4
+     },
+     {
+      "id": "id4",
+      "weight": 1
+     },
+     {
+      "id": "id5",
+      "weight": 0
+     },
+     {
+      "id": "id6",
+      "weight": 4
+     },
+     {
+      "id": "id7",
+      "weight": 1
+     },
+     {
+      "id": "id8",
+      "weight": 0
+     },
+     {
+      "id": "id9",
+      "weight": 4
+     },
+     {
+      "id": "id10",
+      "weight": 1
+     },
+     {
+      "id": "id11",
+      "weight": 0
+     }
+    ]
+   },
+   "expected": {
+    "hashes": [
+     3819557845,
+     436359782,
+     3334866398,
+     415613086,
+     1245773268,
+     46896253,
+     1575744165,
+     3666249376,
+     4179484707,
+     3205017293,
+     3779916077,
+     1027307933
+    ],
+    "order": [
+     "id0",
+     "id9",
+     "id10",
+     "id7",
+     "id6",
+     "id3",
+     "id4",
+     "id8",
+     "id1",
+     "id2",
+     "id11",
+     "id5"
+    ],
+    "shuffled": [
+     "id8",
+     "id0",
+     "id10",
+     "id7",
+     "id2",
+     "id9",
+     "id6",
+     "id4",
+     "id11",
+     "id1",
+     "id3",
+     "id5"
+    ]
+   }
+  },
+  {
+   "name": "girdi ters verilince sonuç aynı",
+   "op": "order",
+   "input": {
+    "seed": "s",
+    "items": [
+     {
+      "id": "id11",
+      "weight": 0
+     },
+     {
+      "id": "id10",
+      "weight": 1
+     },
+     {
+      "id": "id9",
+      "weight": 4
+     },
+     {
+      "id": "id8",
+      "weight": 0
+     },
+     {
+      "id": "id7",
+      "weight": 1
+     },
+     {
+      "id": "id6",
+      "weight": 4
+     },
+     {
+      "id": "id5",
+      "weight": 0
+     },
+     {
+      "id": "id4",
+      "weight": 1
+     },
+     {
+      "id": "id3",
+      "weight": 4
+     },
+     {
+      "id": "id2",
+      "weight": 0
+     },
+     {
+      "id": "id1",
+      "weight": 1
+     },
+     {
+      "id": "id0",
+      "weight": 4
+     }
+    ]
+   },
+   "expected": {
+    "hashes": [
+     1027307933,
+     3779916077,
+     3205017293,
+     4179484707,
+     3666249376,
+     1575744165,
+     46896253,
+     1245773268,
+     415613086,
+     3334866398,
+     436359782,
+     3819557845
+    ],
+    "order": [
+     "id0",
+     "id9",
+     "id10",
+     "id7",
+     "id6",
+     "id3",
+     "id4",
+     "id8",
+     "id1",
+     "id2",
+     "id11",
+     "id5"
+    ],
+    "shuffled": [
+     "id8",
+     "id0",
+     "id10",
+     "id7",
+     "id2",
+     "id9",
+     "id6",
+     "id4",
+     "id11",
+     "id1",
+     "id3",
+     "id5"
+    ]
+   }
+  },
+  {
+   "name": "Türkçe ve emoji kimlik",
+   "op": "order",
+   "input": {
+    "seed": "çığ",
+    "items": [
+     {
+      "id": "ı",
+      "weight": 1
+     },
+     {
+      "id": "i",
+      "weight": 1
+     },
+     {
+      "id": "İ",
+      "weight": 1
+     },
+     {
+      "id": "ş",
+      "weight": 1
+     },
+     {
+      "id": "🎵",
+      "weight": 1
+     },
+     {
+      "id": "",
+      "weight": 1
+     }
+    ]
+   },
+   "expected": {
+    "hashes": [
+     1808840465,
+     2841526619,
+     820951041,
+     1566164415,
+     772594658,
+     3946607977
+    ],
+    "order": [
+     "",
+     "i",
+     "ı",
+     "ş",
+     "İ",
+     "🎵"
+    ],
+    "shuffled": [
+     "",
+     "i",
+     "ı",
+     "ş",
+     "İ",
+     "🎵"
+    ]
+   }
+  },
+  {
+   "name": "karma çakışması: küçük kimlik önde",
+   "op": "order",
+   "input": {
+    "seed": "tie",
+    "items": [
+     {
+      "id": "k451578",
+      "weight": 1
+     },
+     {
+      "id": "k1386000",
+      "weight": 1
+     }
+    ]
+   },
+   "expected": {
+    "hashes": [
+     2905334474,
+     2905334474
+    ],
+    "order": [
+     "k1386000",
+     "k451578"
+    ],
+    "shuffled": [
+     "k1386000",
+     "k451578"
+    ]
+   }
+  },
+  {
+   "name": "karma çakışması, ters girdi",
+   "op": "order",
+   "input": {
+    "seed": "tie",
+    "items": [
+     {
+      "id": "k1386000",
+      "weight": 1
+     },
+     {
+      "id": "k451578",
+      "weight": 1
+     }
+    ]
+   },
+   "expected": {
+    "hashes": [
+     2905334474,
+     2905334474
+    ],
+    "order": [
+     "k1386000",
+     "k451578"
+    ],
+    "shuffled": [
+     "k1386000",
+     "k451578"
+    ]
+   }
+  }
+ ]
+}

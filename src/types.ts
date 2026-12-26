@@ -7,7 +7,7 @@ export type TrackSource = "youtube" | "local";
 // değişsin diye anahtar+parametre olarak saklanır; render anında çevrilir
 // (recommender.ts reasonText). dow = gün sayısı (0..6), gün adı render'da üretilir.
 export interface RecReason {
-  key: "rec.newDiscovery" | "rec.contextual" | "rec.favorite" | "rec.fromPlaylist";
+  key: "rec.newDiscovery" | "rec.contextual" | "rec.favorite" | "rec.fromPlaylist" | "rec.starter";
   seed?: string;
   artist?: string;
   dow?: number;

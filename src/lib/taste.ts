@@ -4,6 +4,9 @@ import { PLAY_ROWS_SQL, playWeight, type PlayRow } from "./tasteCore";
 // ═══════════════════════════════════════════════════════════════════════════
 // ZAMAN-BAĞLAMLI ZEVK PROFİLİ — "bu saatte ne dinlemek istersin?"
 //
+// Yalnız EKRAN (Şu An, Zevk Profili). Sıralamadan çıkarıldı (v1.10): gerçek
+// geçmişte çarpanın sapması 0,01'di, sınamada etkisi yoktu.
+//
 // Kullanıcının isteği: "hangi saat ne dinlediğime göre ruh hali tahmini
 // yapabilir, eğer tutmazsa bunu da öğrenme algoritmasına katsın".
 //
@@ -144,21 +147,6 @@ export async function buildTasteProfile(force = false): Promise<void> {
 
 function current(): BucketProfile {
   return profiles.get(bucketOf()) ?? EMPTY;
-}
-
-/**
- * Bu sanatçı ŞU ANKİ zaman bağlamına ne kadar uyuyor?
- * Döndürülen çarpan seed örneklemesinde yakınlık puanıyla ÇARPILIR.
- *
- * Güven düşükse 1'e (etkisiz) yaklaşır → tahmin tutmuyorsa kendiliğinden susar.
- */
-export function tasteBoost(artist: string): number {
-  const p = current();
-  if (p.confidence <= 0 || p.max <= 0) return 1;
-  const raw = p.scores.get(artist.toLowerCase()) ?? 0;
-  const norm = Math.max(-1, Math.min(1, raw / p.max)); // −1..1
-  // Güvenle ölçeklenmiş etki: en fazla ×1.8, en az ×0.45.
-  return 1 + p.confidence * norm * 0.8;
 }
 
 /** Şu anki kova için tahmin edilen tarzlar (UI'da göstermek için). */

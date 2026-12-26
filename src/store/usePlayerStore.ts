@@ -4,12 +4,11 @@ import { register } from "@tauri-apps/plugin-global-shortcut";
 import { invoke } from "@tauri-apps/api/core";
 import type { QueueItem, RepeatMode, Track } from "../types";
 import { isTauri } from "../lib/db";
-import { getRecommendations, recordRecommended } from "../lib/recommender";
+import { getRecommendations, recordRecommended, SourcesUnreachable } from "../lib/recommender";
 import { recommendFor } from "../lib/playlistRadio";
 import { playModeOf, savePlayMode } from "../lib/playMode";
 import { isRealPlaylist } from "../lib/playlistProfile";
 import { ensureTrack, relinkTrack } from "../lib/playlists";
-import { noteListen } from "../lib/mood";
 import { gainForTrack, knownGain, premeasure } from "../lib/loudness";
 import { listDownloads } from "../lib/library";
 import { MAX_QUICK_SKIPS, nextStep, retryDelay } from "../lib/advance";
@@ -554,6 +553,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // çünkü next() akıllı modda beslemeyi radioActive'e bağlar.
     // Artık mod korunur: "smart" seçiliyken listeden çalmak beslemeyi açar.
     const smart = get().shuffleMode === "smart" && !!playlistId;
+    recordOutgoing(get(), "jump");
     set({
       queue: withPending(items, idx, pendingUserQueued()),
       queueIndex: idx,
@@ -578,6 +578,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const ordered = tracks.map((t) => toQueueItem(t, playlistId));
     preShuffleOrder = ordered.map((q) => q.uid);
     const items = reshuffleQueue(ordered, -1);
+    recordOutgoing(get(), "jump");
     set({
       queue: withPending(items, 0, pendingUserQueued()),
       queueIndex: 0,
@@ -602,6 +603,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       toQueueItem(t, playlistId)
     );
     const first = baseItems[0];
+    recordOutgoing(get(), "jump");
     set({
       queue: withPending(baseItems, 0, pendingUserQueued()),
       queueIndex: 0,
@@ -642,6 +644,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         .show(t("common.recsOff"), "info");
       return;
     }
+    const before = get().status;
     set({ discovering: true, status: "loading" });
     try {
       // Prewarm hazırsa anında kullan; değilse taze çek.
@@ -674,7 +677,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         useToastStore
           .getState()
           .show(t("home.noData"), "info");
-        set({ discovering: false, status: "idle" });
+        set({ discovering: false, status: before });
         return;
       }
       rememberRecs(recs);
@@ -683,6 +686,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         toRecItem(r, DISCOVERY_ID)
       );
       const first = items[0];
+      recordOutgoing(get(), "jump");
       set({
         queue: withPending(items, 0, pendingUserQueued()),
         queueIndex: 0,
@@ -712,7 +716,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       void prewarmDiscovery();
     } catch (e) {
       console.error("[resonance] keşif başlatılamadı:", e);
-      set({ discovering: false, status: "idle" });
+      if (e instanceof SourcesUnreachable) {
+        useToastStore.getState().show(t("discover.unreachable"), "error");
+      }
+      // Çalan şarkı varsa sürsün; durum yalnız gerçekten boşsa boşa döner.
+      set({ discovering: false, status: before });
     }
   },
 
@@ -741,7 +749,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   //
   // Üç şey birden yapar:
   //  1. Kalıcı karar: sanatçıya "daha çok öner" (artist_prefs, senkronlanır).
-  //  2. Oturum modu: bu tarza güçlü pozitif sinyal (lib/mood.ts).
+  //  2. Tarz kilidi: sıradaki partilerde bu tohum neredeyse kesin seçilir.
   //  3. Kuyruğun KALANINI o tohumla yeniden doldurur; çalan parça ve öncesi
   //     olduğu gibi kalır.
   moreLikeThis: async (item) => {
@@ -755,10 +763,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({ discovering: true });
     try {
       await setArtistPref(artist, PREF_MORE);
-      if (!listId) {
-        noteListen(item.seedArtist, 1); // "sonuna kadar dinlendi" kadar güçlü
-        set({ lockedSeedArtist: artist });
-      }
+      if (!listId) set({ lockedSeedArtist: artist });
 
       const st = get();
       const keep = st.queue.slice(0, st.queueIndex + 1);
@@ -838,6 +843,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         toRecItem(r, DISCOVERY_ID)
       );
       const first = items[0];
+      recordOutgoing(get(), "jump");
       set({
         queue: withPending(items, 0, pendingUserQueued()),
         queueIndex: 0,

@@ -30,7 +30,7 @@ export function toRecItem(r: Recommendation, playlistId: string): QueueItem {
     recSource: r.recSource,
     recReason: r.reason,
     // Tarz vekili + prob işareti kuyrukta TAŞINMALI: oturum modu parça
-    // bittiğinde bunlara bakıyor (bkz. recordOutgoing → noteListen).
+    // bittiğinde bunlara bakıyor (bkz. recordOutgoing → recordPlay).
     seedArtist: r.seedArtist,
     isProbe: r.isProbe,
   };

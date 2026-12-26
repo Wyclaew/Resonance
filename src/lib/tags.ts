@@ -1,6 +1,7 @@
 import type { Track } from "../types";
 import { getDb, isTauri } from "./db";
 import { DISCOVERY_FILTERS } from "./filters";
+import { effectiveArtist } from "./learning";
 import { t as translate, type TrKey } from "./i18n";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -21,13 +22,6 @@ import { t as translate, type TrKey } from "./i18n";
 
 let tags = new Map<string, Map<string, number>>();
 let loaded = false;
-
-/** YT Music liste girdilerinde `artist` kanal adıdır; gerçek sanatçı başlıkta. */
-function effectiveArtist(tr: Track): string {
-  const dash = tr.title.split(/\s[-–—]\s/);
-  if (dash.length > 1 && dash[0].trim().length >= 2) return dash[0].trim();
-  return tr.artist;
-}
 
 export async function loadTags(force = false): Promise<void> {
   if (!isTauri()) return;

@@ -1,6 +1,7 @@
 import type { Track } from "../types";
 import { getDb, isTauri } from "./db";
 import { isBlocked } from "./blocked";
+import { artistKey, buildNeighborMap, effectiveArtist, type NeighborMap } from "./learning";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SANATÇI KOMŞULUK GRAFİĞİ — "X radyosunda Y çıkıyor"
@@ -30,24 +31,17 @@ import { isBlocked } from "./blocked";
 type Edge = { neighbor: string; weight: number; sampleId: string };
 
 let graph = new Map<string, Edge[]>();
+/** Sıralama için: iki yönlü, kimlikle anahtarlı komşular (learning/rank.ts). */
+let neighbors: NeighborMap = new Map();
+export function neighborMap(): NeighborMap {
+  return neighbors;
+}
 let loaded = false;
 
 /** Bir tohumdan tutulan en fazla komşu sayısı (okuma + budama sınırı). */
 const MAX_EDGES_PER_SEED = 60;
 /** Komşunun tohum olabilmesi için gereken en az birliktelik. */
 const MIN_EDGE_WEIGHT = 2;
-
-/**
- * Gerçek sanatçı adı. YT Music liste girdilerinde `artist` alanı KANAL adıdır
- * ("MuzikPlay"), gerçek sanatçı başlıkta gizlidir ("Can Koç - …").
- * recommender.ts'teki eşi ile aynı mantık — grafik de aynı adı görmeli, yoksa
- * kenarlar kanal adlarına bağlanır ve grafik işe yaramaz.
- */
-function effectiveArtist(t: Track): string {
-  const dash = t.title.split(/\s[-–—]\s/);
-  if (dash.length > 1 && dash[0].trim().length >= 2) return dash[0].trim();
-  return t.artist;
-}
 
 export async function loadGraph(force = false): Promise<void> {
   if (!isTauri()) return;
@@ -57,13 +51,14 @@ export async function loadGraph(force = false): Promise<void> {
     const rows = await db.select<
       { seed: string; neighbor: string; weight: number; sample_id: string | null }[]
     >(
-      `SELECT seed, neighbor, weight, sample_id FROM artist_edges
-        WHERE weight >= $1`,
-      [MIN_EDGE_WEIGHT]
+      `SELECT seed, neighbor, weight, sample_id FROM artist_edges`
+    );
+    neighbors = buildNeighborMap(
+      rows.map((r) => ({ a: artistKey(r.seed), b: artistKey(r.neighbor), weight: r.weight }))
     );
     const next = new Map<string, Edge[]>();
     for (const r of rows) {
-      if (!r.sample_id) continue;
+      if (!r.sample_id || r.weight < MIN_EDGE_WEIGHT) continue;
       const arr = next.get(r.seed) ?? [];
       arr.push({ neighbor: r.neighbor, weight: r.weight, sampleId: r.sample_id });
       next.set(r.seed, arr);

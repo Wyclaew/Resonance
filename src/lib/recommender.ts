@@ -1,38 +1,59 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Track, RecReason } from "../types";
 import { getDb, isTauri } from "./db";
-import { decayWeight } from "./karma";
 import { useSettingsStore } from "../store/useSettingsStore";
 import { t, dayNameOf, type Lang } from "./i18n";
 import { getDeviceId, newUid } from "./device";
 import { notifyLocalChange } from "./sync/engine";
-import { isProbeCandidate, moodMultiplier } from "./mood";
-import { filterQueries } from "./filters";
-import { buildTasteProfile, tasteBoost } from "./taste";
-import { acceptanceBoost, buildAcceptance } from "./acceptance";
+import { isProbeCandidate, loadMood, moodMultiplier } from "./mood";
+import { filterQueries, type FilterQuery } from "./filters";
 import { isBlocked, loadBlockedArtists } from "./blocked";
 import { loadArtistPrefs, prefWeight } from "./prefs";
-import { loadGraph, neighborSeeds, noteRadioResults } from "./graph";
+import { loadGraph, neighborMap, neighborSeeds, noteRadioResults } from "./graph";
 import { noteGenrePool } from "./tags";
-import { artistKey, currentTasteEpoch, isComplete } from "./tasteParams";
+import { loadRecBlocks } from "./recBlocks";
+import { newSeed, shuffleArray } from "./shuffle";
+import { currentTasteEpoch } from "./tasteParams";
+import { PLAY_ROWS_SQL } from "./tasteCore";
 import {
-  artistRank,
+  artistKey,
+  blockedByHistory,
+  buildGeneralSignals,
+  DAY_MS,
+  effectiveArtist,
   EVIDENCE_HALF_LIFE_DAYS,
-  FILTERED_DISCOVERY_WEIGHT,
+  FAVORITE_SHARE,
+  favoriteWeight,
+  HEARD_BLOCK_DAYS,
+  isLikelySong,
   isStyledIsolated,
-  listenSignal,
-  PLAY_ROWS_SQL,
-  playWeight,
-  type ArtistEvidence,
+  normKey,
+  rankWeight,
+  shuffledBy,
+  songCore,
+  takeInTurns,
+  tasteArtist,
+  weightedOrder,
+  type GeneralSignals,
   type PlayRow,
-} from "./tasteCore";
+  type RecommendedRow,
+  type VoteRow,
+} from "./learning";
 
-const DAY_MS = 24 * 3600 * 1000;
+export { isLikelySong, shuffleArray, songCore };
 
-// Resonance öneri motoru (M4).
-// "Hangi gün/saat hangi şarkıya oy verdin" sinyalinden sanatçı yakınlığı
-// çıkarır; o anki bağlama (saat/gün) ağırlık verir. Adaylar kendi
-// kütüphanenden ve/veya YouTube benzerlerinden gelir.
+/**
+ * RESONANCE ÖNERİ MOTORU: veri toplar ve radyoları açar. Neyin öğrenildiği ve
+ * nasıl sıralandığı ortak çekirdektedir (`src/lib/learning/`, docs/LEARNING.md).
+ */
+
+/** Hiçbir kaynağa ulaşılamadı: "sonuç yok"tan ayrı, arayüz bağlantıyı söyler. */
+export class SourcesUnreachable extends Error {
+  constructor() {
+    super("öneri kaynaklarına ulaşılamadı");
+    this.name = "SourcesUnreachable";
+  }
+}
 
 export interface Recommendation extends Track {
   recSource: "youtube" | "library";
@@ -62,15 +83,6 @@ function getLang(): Lang {
   return useSettingsStore.getState().language;
 }
 
-interface VoteRow {
-  track_id: string;
-  value: number;
-  created_at: number;
-  hour: number;
-  dow: number;
-  artist: string;
-}
-
 interface CandidateRow {
   id: string;
   source: string;
@@ -81,190 +93,6 @@ interface CandidateRow {
   duration_ms: number;
   thumbnail: string | null;
 }
-
-function isWeekend(dow: number): boolean {
-  return dow === 0 || dow === 6;
-}
-
-// Öneri havuzuna yalnızca GERÇEK şarkılar girsin: süre + başlık/kanal sezgisiyle
-// podcast/röportaj/mix/full album/livestream gibi içerikleri ele.
-//
-// DİKKAT — desenler kelime sınırlı (\b) olmalı, düz `includes` DEĞİL. Eskiden
-// düz substring'di ve gerçek şarkıları eliyordu: "hour" → "Hourglass"/"24 Hours",
-// "mix" → "Remix"/"Mixed Emotions", "best of" → "The Best of Me".
-// \bmix\b bunların hiçbirine takılmaz ama "Summer Mix"i yakalar.
-//
-// İş bölümü: UZUN içerik (mix, full album, uzun podcast) zaten SÜRE tavanıyla
-// elenir. Buradaki desenler ikinci savunma hattı: (a) süresi bilinmeyen (0)
-// sonuçlar, (b) süresi şarkı aralığına DÜŞEN müzik-dışı içerik — kısa podcast
-// bölümü, röportaj, tepki videosu. Asıl hedef (b).
-const NON_SONG_PATTERNS: RegExp[] = [
-  // — Uzun/derleme içerik (süre 0 ise buradan yakalanır)
-  /\b(mix|megamix|mixtape|nonstop|non-stop|continuous)\b/,
-  /\bfull (album|ep|concert|set)\b/,
-  /\b(compilation|greatest hits|dj set|all songs)\b/,
-  /\btop \d+\b/,
-  // "1 Hour of Lofi", "10 Hours Loop" — ama "24 Hours" (Sky Ferreira) GEÇER.
-  // Saatlik içerik zaten süre tavanına takılır; bu yalnız süre=0 için yedek.
-  /\b\d+\s*hours?\s+(of|loop|nonstop)\b/,
-  /\b\d+\s*saat\s+(boyunca|kesintisiz)\b/,
-  /\b(live ?stream|canlı yayın)\b/,
-  /\bplaylist\b/,
-
-  // — Konuşma içeriği: KISA olabilir, asıl hedef bu
-  /\bpodcast\b/,
-  /\b(episode|bölüm)\s*#?\s*\d+/, // "Episode 12", "Bölüm 3"
-  /\bep\.\s*\d+/, // "Ep. 12"
-  /\b(interview|röportaj|söyleşi|sohbet|muhabbet)\b/,
-  /\b(talk show|ted talk|konferans|seminer|lecture|sermon|vaaz)\b/,
-  /\b(audiobook|audio book|sesli kitap)\b/,
-  /\b(asmr|meditation|meditasyon|hypnosis)\b/,
-  /\b(reacts? to|reaction video|first reaction)\b/,
-  /\b(q&a|soru cevap)\b/,
-  // "Nasıl Şarkı Yazılır" → elenir; "Nasıl Geçti Habersiz" (şarkı) → geçer.
-  /\btutorial\b/,
-  /\bnasıl\b.{0,24}\b(yapılır|yazılır|çalınır|kurulur|olunur)\b/,
-  /\b(documentary|belgesel)\b/,
-  /\b(explains?|anlatıyor|açıklıyor|yorumluyor)\b/,
-  /\b(gündem|son dakika|münazara|tartışma programı)\b/,
-
-  // — Stok / telifsiz "içerik müziği" (gerçek şarkı değil)
-  // DİKKAT: tek başına "free" KULLANMA → "Free Bird", "Free" (Florence) elenir.
-  // Hepsi iki kelimelik kalıp; gerçek şarkı adlarına çarpma riski çok düşük.
-  /\bno copyright\b/,
-  /\bcopyright[- ]?free\b/,
-  /\broyalty[- ]?free\b/,
-  /\bbackground music\b/,
-  /\b(vlog|gaming|study|workout) music\b/,
-  /\bfree (music|to use|for creators)\b/,
-  /\bncs\b/,
-  /\bstock music\b/,
-  /\bmusic for (videos|content|creators|streamers)\b/,
-];
-// Kanal adı sinyali: "X Podcast" kanalındaki her şey konuşma içeriğidir.
-// Bilerek dar tutuldu — "talk"/"tv"/"fm" gibi kelimeler müzik kanallarında da
-// geçtiği için (Kral TV, MTV) yanlış eleme yapar.
-const NON_SONG_CHANNEL =
-  /\bpodcasts?\b|\bno copyright\b|\bcopyright[- ]?free\b|\broyalty[- ]?free\b|\bncs\b/;
-
-// Süre tavanı 9 dk: kullanıcının 225 parçalık kütüphanesinde 8 dk'yı geçen TEK
-// parça var (Master of Puppets, 8:35). Eski 12 dk tavanı gereksiz gevşekti ve
-// 10 dk'lık bir podcast'in öneri olarak gelmesine izin verdi.
-const MIN_SONG_MS = 40_000;
-const MAX_SONG_MS = 9 * 60_000;
-export function isLikelySong(t: Track): boolean {
-  const ms = t.durationMs;
-  // Süre 0 = bilinmiyor → eleme, desenlere bırak.
-  if (ms > 0 && (ms < MIN_SONG_MS || ms > MAX_SONG_MS)) return false;
-  const title = t.title.toLowerCase();
-  if (NON_SONG_PATTERNS.some((re) => re.test(title))) return false;
-  // t.artist YouTube sonuçlarında kanal/uploader adıdır.
-  return !NON_SONG_CHANNEL.test(t.artist.toLowerCase());
-}
-
-// Şarkı kimlik anahtarı (başlık+sanatçı, normalize). Aynı şarkının farklı
-// YouTube video id'lerini de eşleştirir → mevcut listedeki bir parçanın
-// "başka bir kaydı" öneri olarak gelmesin.
-function normKey(title: string, artist: string): string {
-  return `${title} ${artist}`
-    .toLowerCase()
-    .replace(/\(.*?\)|\[.*?\]/g, "") // (Official Video), [HD] vb.
-    .replace(/[^a-z0-9çğıöşü]+/gi, "")
-    .trim();
-}
-
-// "Şarkı adı çekirdeği" — SANATÇIDAN BAĞIMSIZ. Aynı şarkının hem farklı
-// kayıtlarını (sped up, slowed, remix, official/audio, lyrics, canlı…) hem de
-// FARKLI SANATÇILARIN aynı adlı versiyonlarını (cover vb.) tek anahtara indirir.
-// Başlıktaki sanatçı kısmı ayıklanır, versiyon etiketleri ve dolgu kelimeleri
-// atılır, kalan kelimeler sıralanır:
-//   "The Weeknd - Blinding Lights (Official Video)" → "blinding lights"
-//   "Blinding Lights (sped up)"                     → "blinding lights"
-//   "Creep (Radiohead Cover)"                       → "creep"
-const VERSION_MARKERS =
-  /\b(sped ?up|slowed|reverb|remix|cover|lyrics?|official|audio|video|hd|4k|remaster(ed)?|live|acoustic|instrumental|karaoke|8d|nightcore|edit|version|mix|extended|radio|clip|mv|hq|visualizer|performance)\b/gi;
-const STOP_WORDS = new Set([
-  "the", "a", "an", "feat", "ft", "featuring", "and", "ve", "x", "with",
-  "music", "song", "prod", "by", "de", "la", "el",
-]);
-/** Fisher-Yates — tarafsız karıştırma (kopya döndürür). */
-export function shuffleArray<T>(input: T[]): T[] {
-  const a = [...input];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
-export function songCore(title: string, artist: string): string {
-  const clean = title
-    .toLowerCase()
-    .replace(/\(.*?\)|\[.*?\]/g, " ") // parantez/köşeli içi
-    .replace(VERSION_MARKERS, " ");
-  const artistKey = artist.toLowerCase().replace(/[^a-z0-9çğıöşü]+/gi, "");
-  // "Sanatçı - Şarkı" ya da "Şarkı - Sanatçı": sanatçıya karşılık gelen parçayı at.
-  const segs = clean
-    .split(/[-–—|:]+/)
-    .map((x) => x.trim())
-    .filter(Boolean);
-  let parts = segs;
-  if (segs.length > 1 && artistKey) {
-    const kept = segs.filter((sg) => {
-      const k = sg.replace(/[^a-z0-9çğıöşü]+/gi, "");
-      if (!k) return false;
-      // VEVO/Topic gibi kanal adlarını da yakalamak için iki yönlü içerme.
-      return !(artistKey.includes(k) || k.includes(artistKey));
-    });
-    if (kept.length > 0) parts = kept;
-  }
-  const words = parts
-    .join(" ")
-    .replace(/[^a-z0-9çğıöşü ]+/gi, " ")
-    .split(/\s+/)
-    .filter((w) => w.length > 1 && !STOP_WORDS.has(w));
-  return [...new Set(words)].sort().join(" ");
-}
-
-// Zaman-bağlam ağırlığı: "hangi gün, hangi saat neyi seviyorsun".
-//
-// TABAN (CONTEXT_FLOOR) neden var: eskiden saf çarpımdı (hourW*dowW). 12 saat
-// uzaktaki bir oy exp(-12/3)=0.018 ile neredeyse SIFIRLANIYORDU → sabah 3'te
-// uygulamayı açınca öğlen verilmiş tüm oylar yok sayılıp yakınlık havuzu
-// boşalıyor, öneri kalitesi çöküyordu. Doğrusu: genel beğeni HER ZAMAN sayılsın
-// (taban), o ana denk gelen beğeni ise ÖNE ÇIKSIN (taban üstü çarpan).
-//   → skor = 0.25 (genel zevkin) + 0.75 (şu anki bağlama uyum)
-const CONTEXT_FLOOR = 0.25;
-function contextWeight(
-  voteHour: number,
-  voteDow: number,
-  curHour: number,
-  curDow: number
-): number {
-  const dh = Math.abs(voteHour - curHour);
-  const circDh = Math.min(dh, 24 - dh);
-  const hourW = Math.exp(-circDh / 3); // ~3 saat içinde güçlü
-  const dowW =
-    voteDow === curDow ? 1 : isWeekend(voteDow) === isWeekend(curDow) ? 0.6 : 0.35;
-  return CONTEXT_FLOOR + (1 - CONTEXT_FLOOR) * hourW * dowW;
-}
-
-// SAF bağlam uyumu (tabansız, 0..1): "bu parça TAM ŞU ANA mı ait?".
-// Favori dönüşünde kullanılır — orada taban İSTEMEYİZ, çünkü amaç yalnızca
-// şu anki gün/saat moduna uyan favorileri geri getirmek.
-function contextMatch(
-  hour: number,
-  dow: number,
-  curHour: number,
-  curDow: number
-): number {
-  const dh = Math.abs(hour - curHour);
-  const circDh = Math.min(dh, 24 - dh);
-  const hourW = Math.exp(-circDh / 3);
-  const dowW = dow === curDow ? 1 : isWeekend(dow) === isWeekend(curDow) ? 0.6 : 0.35;
-  return hourW * dowW;
-}
-
 
 function toTrack(r: CandidateRow): Track {
   return {
@@ -302,7 +130,7 @@ export interface RecommendOpts {
   filters?: string[];
   /** Tarz kilidi: bu sanatçının tohum olma ağırlığı çok yükseltilir. */
   lockedSeedArtist?: string;
-  /** "Böyle devam et": bu parçanın radyosu mutlaka açılır (liste radyosu). */
+  /** "Böyle devam et": bu parçanın radyosu mutlaka açılır. */
   seedTrack?: { sourceId: string; artist: string };
 }
 
@@ -340,284 +168,107 @@ export async function getRecommendations(
   return recs;
 }
 
-/** Kalıcı öğrenme sinyalleri — tek geçişte kurulur. */
-export interface Signals {
-  /** "KİMİ seviyorum" → hangi radyoları açacağımızı seçer. */
+/** Genel zevk + ekranda gösterilecek sanatçı adları. */
+export interface Signals extends GeneralSignals {
+  /** Okunur sanatçı adı → yakınlık (Zevk Profili sayfası). */
   artistAffinity: Map<string, number>;
-  /** "HANGİ PARÇAYI seviyorum" → yalnız favori dönüşünde kullanılır. */
-  trackKarma: Map<string, number>;
-  /** Parçanın ŞU ANKİ gün/saate en iyi uyumu (0..1). */
-  trackContext: Map<string, number>;
-  /** Sanatçı başına kanıt: tamamlama oranı ve bıkkınlık (tasteCore.ts). */
-  artistEvidence: Map<string, ArtistEvidence>;
-  /** Genel tamamlama oranı: az verili sanatçının önseli. */
-  completionRate: number;
 }
 
 /**
- * Oy + playlist üyeliği + dinleme davranışından sinyal haritalarını kurar.
- *
- * ⭐ AYRI FONKSİYON (v1.8.0): eskiden computeRecommendations'ın içindeydi.
- * Zevk Profili sayfası (TasteView) modelin öğrendiğini GÖSTERİYOR; aynı
- * hesabı kopyalasaydı iki kod yolu kaçınılmaz olarak birbirinden sapardı ve
- * ekranda gösterilen model, öneriyi üreten model olmazdı.
- */
-/**
- * ⭐ ÖNBELLEKLİ (v1.9.9): her öneri partisi (besleme, Keşfet, prewarm, Zevk
- * sayfası) eskiden TÜM geçmişi baştan tarıyordu. Aynı saat/gün/yarı ömür için
- * 60 sn içinde ve sinyaller değişmediyse (oy, dinleme, senkron →
- * `bumpTasteEpoch`) aynı sonuç döner.
+ * Aynı saat, gün ve yarı ömür için 60 sn önbellekli; oy, dinleme ya da senkron
+ * `bumpTasteEpoch` ile boşaltır. Zevk Profili sayfası da bunu okur: ekrandaki
+ * model, öneriyi üreten modelin kendisidir.
  */
 const SIGNALS_TTL_MS = 60_000;
 let signalsCache: { key: string; at: number; value: Signals } | null = null;
 
 export async function buildSignals(
   halfLifeDays: number,
-  curHour: number = new Date().getHours(),
-  curDow: number = new Date().getDay()
+  hour: number = new Date().getHours(),
+  dow: number = new Date().getDay()
 ): Promise<Signals> {
-  const key = `${halfLifeDays}|${curHour}|${curDow}|${currentTasteEpoch()}`;
+  const key = `${halfLifeDays}|${hour}|${dow}|${currentTasteEpoch()}`;
   const now = Date.now();
   if (signalsCache && signalsCache.key === key && now - signalsCache.at < SIGNALS_TTL_MS) {
     return signalsCache.value;
   }
-  const value = await buildSignalsUncached(halfLifeDays, curHour, curDow);
+  const value = await readSignals(now, halfLifeDays, hour, dow);
   signalsCache = { key, at: now, value };
   return value;
 }
 
-/**
- * Sanatçının TEMSİLİ adı: aynı `artistKey`'e düşen yazımlardan kütüphanede en
- * sık geçeni. Zevk haritaları bununla anahtarlanır → ikizler birleşir, Zevk
- * sayfasında da okunur bir ad görünür. buildSignals her turda tazeler.
- */
-let repByKey = new Map<string, string>();
-export function rep(raw: string): string {
-  return repByKey.get(artistKey(raw)) ?? (raw ?? "").trim();
-}
-async function refreshArtistReps(db: Awaited<ReturnType<typeof getDb>>): Promise<void> {
-  try {
-    const rows = await db.select<{ artist: string; n: number }[]>(
-      `SELECT artist, COUNT(*) AS n FROM tracks WHERE artist <> '' GROUP BY artist`
-    );
-    const best = new Map<string, { name: string; n: number }>();
-    for (const r of rows) {
-      const k = artistKey(r.artist);
-      const cur = best.get(k);
-      if (!cur || r.n > cur.n) best.set(k, { name: r.artist.trim(), n: r.n });
-    }
-    repByKey = new Map([...best].map(([k, v]) => [k, v.name]));
-  } catch (e) {
-    console.error("[resonance] sanatçı adları birleştirilemedi:", e);
-  }
-}
-
-const FATIGUE_WINDOW_MS = 3 * DAY_MS;
-
-async function buildSignalsUncached(
+async function readSignals(
+  now: number,
   halfLifeDays: number,
-  curHour: number,
-  curDow: number
+  hour: number,
+  dow: number
 ): Promise<Signals> {
   if (!isTauri()) {
-    return {
-      artistAffinity: new Map(),
-      trackKarma: new Map(),
-      trackContext: new Map(),
-      artistEvidence: new Map(),
-      completionRate: 0.5,
-    };
+    const none = buildGeneralSignals({ now, hour, dow, halfLifeDays, votes: [], members: [], plays: [] });
+    return { ...none, artistAffinity: new Map() };
   }
   const db = await getDb();
-  await refreshArtistReps(db);
-  const now = Date.now();
-  const opts = { halfLifeDays };
-
-  // --- SİNYAL KATMANLARI ---
-  // İki ayrı harita, BİLEREK farklı besleniyor (bu ayrım kritik):
-  //   • artistAffinity = "KİMİ seviyorum" → hangi radyoları açacağımızı seçer
-  //     → o tarzda YENİ şarkılar getirir. Playlist üyeliği burayı besler.
-  //   • trackKarma = "HANGİ PARÇAYI seviyorum" → yalnız favori dönüşünde kullanılır.
-  //     Playlist üyeliği burayı BESLEMEZ — yoksa listendeki her şarkı "favori"
-  //     sayılıp Keşfet kuyruğunu kendi şarkıların doldururdu (kullanıcı bunu
-  //     açıkça istemedi: "kendi playlistimdeki aynı şarkılar olacaksa olmasın").
-  const artistAffinity = new Map<string, number>();
-  const trackKarma = new Map<string, number>();
-  // Favori dönüşü için: her parçanın ŞU ANKİ gün/saate en iyi uyumu (0..1).
-  const trackContext = new Map<string, number>();
-
-  const bumpContext = (id: string, m: number) =>
-    trackContext.set(id, Math.max(trackContext.get(id) ?? 0, m));
-
-  // 1) Oy sinyali — en güçlü, açık beğeni.
-  const votes = await db.select<VoteRow[]>(
-    `SELECT v.track_id, v.value, v.created_at, v.hour, v.dow, t.artist
-     FROM votes v JOIN tracks t ON t.id = v.track_id
-     WHERE v.deleted = 0`
-  );
-  for (const v of votes) {
-    const w =
-      v.value *
-      decayWeight(now - v.created_at, opts.halfLifeDays) *
-      contextWeight(v.hour, v.dow, curHour, curDow);
-    artistAffinity.set(rep(v.artist), (artistAffinity.get(rep(v.artist)) ?? 0) + w);
-    trackKarma.set(v.track_id, (trackKarma.get(v.track_id) ?? 0) + w);
-    if (v.value > 0) bumpContext(v.track_id, contextMatch(v.hour, v.dow, curHour, curDow));
-  }
-
-  // 1b) ⭐ PLAYLIST ÜYELİĞİ — "listeme ekledim" = beğeni beyanı.
-  // Bu sinyal olmadan algoritma zevkinin YALNIZ oy verdiğin kısmını görüyordu
-  // (ölçüm: 8 sanatçı). Playlist'lerde 183 sanatçı var → havuz 23 KATINA çıkar.
-  // "Hep aynı tarzı öneriyor" sorununun kök sebebi buydu.
-  //
-  // Ağırlık oydan düşük (0.6): listeye eklemek beğenidir ama upvote kadar
-  // taze/kuvvetli değil. Yarı ömür 4× uzun: liste tercihi KALICIDIR — 3 ay önce
-  // eklediğin sanatçıyı hâlâ seviyorsun (oy ise anlık moda daha duyarlı).
-  // Bağlam çarpanı YOK: liste üyeliği "kimi sevdiğini" söyler, "ne zaman"ı değil;
-  // zaman bilgisi oy ve dinleme geçmişinden gelir.
-  const PLAYLIST_SIGNAL = 0.6;
-  try {
-    const plRows = await db.select<
-      { artist: string; added_at: number; style_json: string | null }[]
-    >(
-      `SELECT t.artist, pt.added_at, p.style_json
+  const [votes, members, plays] = await Promise.all([
+    db.select<VoteRow[]>(
+      `SELECT v.track_id, v.value, v.created_at, v.hour, v.dow, t.title, t.artist
+       FROM votes v JOIN tracks t ON t.id = v.track_id
+       WHERE v.deleted = 0 AND t.artist <> ''`
+    ),
+    db.select<{ title: string; artist: string; added_at: number; style_json: string | null }[]>(
+      `SELECT t.title, t.artist, pt.added_at, p.style_json
        FROM playlist_tracks pt
        JOIN tracks t ON t.id = pt.track_id
        JOIN playlists p ON p.id = pt.playlist_id
        WHERE t.artist <> '' AND pt.deleted = 0 AND p.deleted = 0`
-    );
-    for (const p of plRows) {
-      // ⭐ TARZ ATANMIŞ + YALITILMIŞ liste ("spor listem: phonk") genel zevki
-      // tam ağırlıkla beslemesin — kullanıcı: "spor listemde metal var diye
-      // genel zevkim bozulmasın". Tarzsız listeler senin zevkindir, tam sayılır.
-      const w =
-        PLAYLIST_SIGNAL *
-        (isStyledIsolated(p.style_json) ? FILTERED_DISCOVERY_WEIGHT : 1) *
-        decayWeight(now - p.added_at, opts.halfLifeDays * 4);
-      artistAffinity.set(rep(p.artist), (artistAffinity.get(rep(p.artist)) ?? 0) + w);
-    }
-  } catch {
-    /* yoksay */
+    ),
+    // 8 yarı ömürden eski dinleme ağırlığın %0,4'ünden azını taşır.
+    db.select<PlayRow[]>(`${PLAY_ROWS_SQL} AND h.played_at > $1`, [
+      now - 8 * Math.max(halfLifeDays, EVIDENCE_HALF_LIFE_DAYS) * DAY_MS,
+    ]),
+  ]);
+  const signals = buildGeneralSignals({
+    now,
+    hour,
+    dow,
+    halfLifeDays,
+    votes,
+    members: members.map((m) => ({ ...m, isolated: isStyledIsolated(m.style_json) })),
+    plays,
+  });
+
+  // Ekranda sanatçının en sık geçen yazımı görünsün.
+  const spellings = new Map<string, Map<string, number>>();
+  for (const r of [...votes, ...members, ...plays]) {
+    const id = tasteArtist(r.title, r.artist);
+    const shown = id === artistKey(r.artist) ? r.artist.trim() : effectiveArtist(r);
+    const m = spellings.get(id) ?? new Map<string, number>();
+    m.set(shown, (m.get(shown) ?? 0) + 1);
+    spellings.set(id, m);
   }
-
-  // Dinleme davranışı sinyali: oy vermesen bile TAMAMLADIĞIN şarkılar beğeni,
-  // ERKEN ATLADIKLARIN olumsuz sayılır. Bu, zevkini oy vermeden de öğrenir →
-  // "seveceğin şarkıları" daha isabetli bulur.
-  const artistEvidence = new Map<string, ArtistEvidence>();
-  let completionRate = 0.5;
-  try {
-    // 8 yarı ömürden eski dinleme ağırlığın %0.4'ünden azını taşır: taramaya
-    // gerek yok (idx_hist_played kullanır; yıllar içinde tablo büyüdükçe önemli).
-    const plays = await db.select<PlayRow[]>(`${PLAY_ROWS_SQL} AND h.played_at > $1`, [
-      now - 8 * Math.max(opts.halfLifeDays, EVIDENCE_HALF_LIFE_DAYS) * DAY_MS,
-    ]);
-    if (plays.length > 0) {
-      const done = plays.filter((p) => isComplete(p.ms_played, p.duration_ms)).length;
-      completionRate = (done + 1) / (plays.length + 2);
-    }
-    // ⭐ TEKRAR DİNLEME (v1.8.0) — model bunu HİÇ GÖRMÜYORDU.
-    // Her dinleme ayrı satır olarak aynı +0.4'ü veriyordu; yani "bu şarkıyı
-    // bugün üç kez üst üste dinledim" ile "üç ayrı gün birer kez dinledim"
-    // model için AYNIYDI. Oysa aynı gün tekrar tekrar dinlemek, elde olan en
-    // güçlü pozitif sinyallerden biridir (oy vermekten bile samimi).
-    // parça → gün → { kaç kez tamamlandı, o günkü son dinleme }
-    const repeats = new Map<
-      string,
-      Map<number, { count: number; lastAt: number; artist: string }>
-    >();
-
-    for (const p of plays) {
-      const artist = rep(p.artist);
-      const complete = isComplete(p.ms_played, p.duration_ms);
-      const ev = artistEvidence.get(artist) ?? { plays: 0, completes: 0, recent: 0 };
-      artistEvidence.set(artist, ev);
-      // Bıkkınlık: nereden çaldığı fark etmez, son 3 günde duyuldu mu?
-      if (now - p.played_at < FATIGUE_WINDOW_MS) ev.recent += 1;
-
-      // ⭐ HANGİ DİNLEME SAYILIR: kural tek yerde, `playWeight` (tasteCore.ts).
-      const share = playWeight(p);
-      if (share === 0) continue;
-      const evidence = share * decayWeight(now - p.played_at, EVIDENCE_HALF_LIFE_DAYS);
-      ev.plays += evidence;
-      if (complete) ev.completes += evidence;
-
-      const signal = listenSignal(p.ms_played, p.duration_ms);
-      const w =
-        share *
-        signal *
-        decayWeight(now - p.played_at, opts.halfLifeDays) *
-        contextWeight(p.hour, p.dow, curHour, curDow);
-      if (w !== 0) artistAffinity.set(artist, (artistAffinity.get(artist) ?? 0) + w);
-      // ⛔ Kısmi sayılan dinleme (filtre, tarzlı liste) PARÇA karmasına, tekrar
-      // bonusuna ve favori dönüşüne girmez: o şarkıyı sen değil filtre seçti.
-      if (share < 1) continue;
-
-      if (w !== 0) trackKarma.set(p.track_id, (trackKarma.get(p.track_id) ?? 0) + w);
-      if (!complete) continue;
-      // Yalnız GERÇEKTEN dinlenmişler favori dönüşüne aday olabilir (atlananlar değil).
-      bumpContext(p.track_id, contextMatch(p.hour, p.dow, curHour, curDow));
-      const day = Math.floor(p.played_at / DAY_MS);
-      const perDay = repeats.get(p.track_id) ?? new Map();
-      const info = perDay.get(day) ?? { count: 0, lastAt: 0, artist: p.artist };
-      info.count += 1;
-      info.lastAt = Math.max(info.lastAt, p.played_at);
-      perDay.set(day, info);
-      repeats.set(p.track_id, perDay);
-    }
-
-    // Tekrarları puana çevir. İlk tam dinleme yukarıda zaten sayıldı; buradaki
-    // yalnız EK dinlemelerdir. Üst sınır 3: "tek şarkı döngüsünde açık unuttum"
-    // durumu bütün zevk profilini tek parçaya kilitlemesin.
-    const REPEAT_BONUS = 0.3;
-    for (const [trackId, perDay] of repeats) {
-      for (const info of perDay.values()) {
-        const extra = Math.min(3, info.count - 1);
-        if (extra <= 0) continue;
-        const w =
-          REPEAT_BONUS * extra * decayWeight(now - info.lastAt, opts.halfLifeDays);
-        trackKarma.set(trackId, (trackKarma.get(trackId) ?? 0) + w);
-        artistAffinity.set(
-          rep(info.artist),
-          (artistAffinity.get(rep(info.artist)) ?? 0) + w
-        );
-      }
-    }
-  } catch {
-    /* play_history yoksa yoksay */
-  }
-
-  // ⭐ İNDİRME = BEYAN (v1.9.9): çevrimdışı için indirmek "bunu kalıcı
-  // istiyorum" demektir. Bağlamsız ve zayıf (+0.5, oydan az), uzun yarı ömür.
-  // `cache` cihaza özel (senkronlanmaz) → sinyal de yalnız bu cihazda.
-  const DOWNLOAD_SIGNAL = 0.5;
-  try {
-    const dl = await db.select<{ artist: string; added_at: number }[]>(
-      `SELECT t.artist, t.added_at
-       FROM cache c JOIN tracks t ON t.id = c.track_id
-       WHERE c.downloaded = 1 AND t.artist <> ''`
-    );
-    for (const d of dl) {
-      const w = DOWNLOAD_SIGNAL * decayWeight(now - d.added_at, opts.halfLifeDays * 4);
-      artistAffinity.set(rep(d.artist), (artistAffinity.get(rep(d.artist)) ?? 0) + w);
-    }
-  } catch {
-    /* cache tablosu/sütunu yoksa (mobil) yoksay */
-  }
-
+  const nameOf = (id: string) =>
+    [...(spellings.get(id) ?? [])].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0] ?? id;
   return {
-    artistAffinity,
-    trackKarma,
-    trackContext,
-    artistEvidence,
-    completionRate,
+    ...signals,
+    artistAffinity: new Map([...signals.affinity].map(([id, v]) => [nameOf(id), v])),
   };
 }
 
-/**
- * Sıralama farkının örneklemeye ne kadar yansıdığı. Yüksek değer hep aynı
- * sanatçıları getirir; bkz. scripts/taste/README.md "çeşitlilik".
- */
-const RANK_SHARPNESS = 2;
+/** Bu kadar farklı tohum bulunamazsa parti başlangıç havuzuyla tamamlanır. */
+const MIN_SEEDS = 3;
+const SEED_POOL = 12;
+const RADIO_WAVE = 3;
+const RADIO_LIMIT = 50;
+
+interface RadioSeed {
+  sourceId: string;
+  artist: string;
+  probe?: boolean;
+}
+
+interface Source {
+  seed: RadioSeed;
+  tracks: Track[];
+}
 
 async function computeRecommendations(
   opts: RecommendOpts
@@ -625,646 +276,349 @@ async function computeRecommendations(
   if (!isTauri()) return [];
   const db = await getDb();
   const now = Date.now();
-  const d = new Date();
-  const curHour = d.getHours();
+  const seed = newSeed();
+  const d = new Date(now);
   const curDow = d.getDay();
-
-  // Öğrenme katmanlarını tazele (her biri kendi içinde 10 dk önbellekli).
-  await Promise.all([
-    buildTasteProfile(),
-    buildAcceptance(),
-    loadBlockedArtists(),
-    loadArtistPrefs(),
-    loadGraph(),
-  ]);
-  const { artistAffinity, trackKarma, trackContext, artistEvidence, completionRate } =
-    await buildSignals(opts.halfLifeDays, curHour, curDow);
-  // "Önerince tutar mı?" → örnekleme ağırlığı (tasteCore.ts `artistRank`).
-  const rankWeight = (artist: string, strength = 1): number => {
-    const a = rep(artist);
-    return Math.exp(
-      RANK_SHARPNESS *
-        strength *
-        artistRank(
-          artistEvidence.get(a),
-          artistAffinity.get(a) ?? 0,
-          acceptanceBoost(artist),
-          completionRate
-        )
-    );
-  };
-
-  const recs: Recommendation[] = [];
-  // SERT dışlama: bu oturumda/kuyrukta zaten var → asla tekrar.
-  const taken = new Set<string>(opts.excludeIds);
-
-  // Kalıcı geçmiş: son 45 günde önerilmiş parçalar (kapat-aç sonrası aynı
-  // öneriler tekrar gelmesin).
-  //
-  // ⚠️ `taken`'a KARIŞTIRMA — ayrı küme: bu engel yalnız YENİ KEŞİFLERE uygulanır.
-  // Favoriler (upvote'lu / tamamlanmış) bu engelden MUAFTIR; kullanıcının kararı:
-  // "sevdiklerim dönsün, keşifler dönmesin". Sevdiğin şarkı 45 gün boyunca
-  // yasaklanırsa "geçen hafta beğendiğim şarkı bu saatte yine gelsin" olamaz.
-  const recentlyRecommended = new Set<string>();
-  // Parça başına EN SON öneri zamanı — favori dönüşünün kendi bekleme süresi için.
-  const lastRecommendedAt = new Map<string, number>();
-  // ⭐ FİLTRELİ KEŞFET ZEVK PROFİLİNDEN AYRIDIR (v1.9.7) — aşağıdaki notlara bak.
-  const filtered = (opts.filters?.length ?? 0) > 0;
+  const filterIds = opts.filters ?? [];
+  // ⭐ FİLTRELİ KEŞFET ZEVK PROFİLİNDEN AYRIDIR: kullanıcının kararı "filtre
+  // kullandığımda zevk profilimden AYRI önersin". Favori dönmez, sıralamaya
+  // zevk yalnız KARIŞIM ORANI kadar girer (0 = hiç).
+  const filtered = filterIds.length > 0;
   const filterMix = filtered
     ? Math.min(1, Math.max(0, useSettingsStore.getState().discoverFilterMix ?? 0))
     : 0;
-  try {
-    // Filtreli modda 14 gün: dar bir türde 45 günlük "bir daha önerme"
-    // engeli havuzu birkaç saatte tüketiyordu → kuyruk filtre DIŞINA taşıyordu.
-    const RECENT_MS = (filtered ? 14 : 45) * 24 * 60 * 60 * 1000;
-    const histRows = await db.select<{ track_id: string; last_at: number }[]>(
-      `SELECT track_id, MAX(recommended_at) AS last_at FROM recommendation_history
-        WHERE recommended_at >= $1 GROUP BY track_id`,
-      [now - RECENT_MS]
-    );
-    for (const h of histRows) {
-      recentlyRecommended.add(h.track_id);
-      lastRecommendedAt.set(h.track_id, Number(h.last_at) || 0);
-    }
-  } catch {
-    /* tablo henüz yoksa yoksay */
-  }
 
-  // Mevcut çalan listedeki şarkıların başlık+sanatçı anahtarları. Öneriler bu
-  // listeden (farklı video id'li aynı şarkı dahil) GELMESİN — kullanıcı farklı
-  // bir listesi varsa öneriler oradan/kütüphaneden gelir.
-  const playlistKeys = new Set<string>();
-  // Aynı şarkının farklı versiyon/kaydını (cover, sped up, official/audio…) da
-  // ele: mevcut liste + öneriler arası "versiyon çekirdeği" tekrar etmesin.
-  const takenCores = new Set<string>(opts.excludeCores ?? []);
-  // Açıkça beğenilmemiş şarkılar ve sürümleri bir daha HİÇ önerilmez (45 günlük
-  // tekrar engeli bittikten sonra da) — bkz. dislikedCores.
-  for (const c of await dislikedCores()) takenCores.add(c);
-  const plTrackRows = await db.select<{ title: string; artist: string }[]>(
-    `SELECT t.title, t.artist
-     FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
-     WHERE pt.playlist_id = $1 AND pt.deleted = 0`,
-    [opts.playlistId]
-  );
-  for (const r of plTrackRows) {
-    playlistKeys.add(normKey(r.title, r.artist));
+  const [signals, blocks, disliked, history, listRows] = await Promise.all([
+    buildSignals(opts.halfLifeDays, d.getHours(), curDow),
+    loadRecBlocks(now),
+    dislikedCores(),
+    recommendedRows(now),
+    db.select<{ title: string; artist: string }[]>(
+      `SELECT t.title, t.artist
+       FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
+       WHERE pt.playlist_id = $1 AND pt.deleted = 0`,
+      [opts.playlistId]
+    ),
+    loadMood(),
+    loadBlockedArtists(),
+    loadArtistPrefs(),
+    loadGraph(),
+  ] as const);
+  const neighbors = neighborMap();
+  const rank = (artist: string, strength = 1) => rankWeight(artist, signals, neighbors, strength);
+
+  // SERT dışlama: kuyrukta ya da bu oturumda var, açıkça beğenilmedi, ertelendi
+  // ya da zaten bu listede.
+  const taken = new Set<string>(opts.excludeIds);
+  const takenCores = new Set<string>([
+    ...(opts.excludeCores ?? []),
+    ...disliked,
+    ...blocks.snoozed.keys(),
+    ...listRows.map((r) => songCore(r.title, r.artist)),
+  ]);
+  const listKeys = new Set(listRows.map((r) => normKey(r.title, r.artist)));
+  // Yumuşak dışlama: yakında önerilmiş. Favoriler MUAFTIR ("sevdiklerim dönsün,
+  // keşifler dönmesin").
+  const recent = blockedByHistory(history, now, filtered);
+  const usable = (r: Track) =>
+    !taken.has(r.id) &&
+    !takenCores.has(songCore(r.title, r.artist)) &&
+    !listKeys.has(normKey(r.title, r.artist)) &&
+    isLikelySong(r) &&
+    !isBlocked(r.artist) &&
+    !isBlocked(effectiveArtist(r));
+  const recs: Recommendation[] = [];
+  const add = (r: Recommendation) => {
+    recs.push(r);
+    taken.add(r.id);
     takenCores.add(songCore(r.title, r.artist));
-  }
+  };
 
-  // 2) ⭐ FAVORİ DÖNÜŞÜ — "geçen hafta bu saatte sevdiğim şarkı yine gelsin".
-  //
-  // Kullanıcının isteği: Instagram Reels gibi, hangi GÜN/SAAT ne sevdiğimi öğren
-  // ve o bağlam tekrarlayınca o şarkıyı geri getir.
-  //
-  // ⚠️ İKİ SIKI ŞART (yoksa Keşfet kuyruğunu kullanıcının kendi şarkıları doldurur —
-  // açıkça istemediği şey: "kendi playlistimdeki aynı şarkılar olacaksa olmasın"):
-  //   1. trackKarma > 0 → parçaya AÇIKÇA oy verilmiş ya da >%70 dinlenmiş olmalı.
-  //      Sadece listede olmak YETMEZ (playlist üyeliği trackKarma'yı beslemiyor).
-  //   2. contextMatch yüksek → parça ŞU ANKİ gün/saat moduna ait olmalı.
-  // Ayrıca kuyruğun en fazla ~%15'i (20'de 3) → Keşfet keşif olarak kalır.
-  const FAVORITE_SHARE = 0.15;
-  const FAVORITE_MIN_CONTEXT = 0.35; // bu saate gerçekten ait mi?
-  // ⛔ BUG'DI (v1.9.3): favoriler puana göre KATI sıralanıyordu → en yüksek
-  // puanlı favori HER Keşfet partisinin başına geliyordu. Ölçüldü: "Psychomachia"
-  // (karma 2) 4 cihazda 15 kez önerilmiş, bir telefonda 10 dakikada 3 kez.
-  // Kullanıcı "ilk açılışta hep aynı şarkı" ve "Mac, Android'in önerdiğini
-  // öneriyor" diye bildirdi — ikisi de bu. Artık (1) cihazlar arası ortak
-  // `recommendation_history`'e göre FAVORİ DE birkaç gün bekler, (2) seçim
-  // puanla AĞIRLIKLI RASTGELE (Gumbel) — sevdiğin şarkılar sırayla döner.
-  const FAVORITE_COOLDOWN_MS = 4 * 24 * 60 * 60 * 1000;
-  // ⛔ Filtreli modda favori YOK: "Türkçe" seçtin, kütüphanedeki rock
-  // favorini geri getirmek filtreyi bozar (kullanıcının şikâyeti).
+  // 1) FAVORİ DÖNÜŞÜ: "geçen hafta bu saatte sevdiğim şarkı yine gelsin".
+  // Yalnız açıkça sevilmiş ve ŞU ANKİ gün/saate ait parçalar, partinin %15'i.
   if (opts.useLibrary && !filtered) {
-    const favLimit = Math.max(1, Math.round(opts.limit * FAVORITE_SHARE));
-    const cands = await db.select<CandidateRow[]>(
+    const last = new Map(history.map((h) => [h.track_id, h.recommended_at]));
+    const weightOf = (id: string) =>
+      favoriteWeight({
+        karma: signals.trackKarma.get(id) ?? 0,
+        context: signals.trackContext.get(id) ?? 0,
+        lastRecommendedAt: last.get(id) ?? null,
+        now,
+      });
+    const owned = await db.select<CandidateRow[]>(
       `SELECT DISTINCT t.id, t.source, t.source_id, t.title, t.artist, t.album,
               t.duration_ms, t.thumbnail
        FROM tracks t
        JOIN playlist_tracks pt ON pt.track_id = t.id AND pt.playlist_id <> $1
-            AND pt.deleted = 0
-       WHERE t.id NOT IN (
-         SELECT track_id FROM playlist_tracks WHERE playlist_id = $1 AND deleted = 0
-       )`,
+            AND pt.deleted = 0`,
       [opts.playlistId]
     );
-    const scored = cands
-      .map((c) => {
-        const tk = trackKarma.get(c.id) ?? 0;
-        const ctx = trackContext.get(c.id) ?? 0;
-        // Sıralama zaman uyumuna göre: "şu ana ait" favoriler önce.
-        return { c, tk, ctx, score: tk * ctx };
-      })
-      .filter((x) => x.tk > 0 && x.ctx >= FAVORITE_MIN_CONTEXT)
-      .filter((x) => now - (lastRecommendedAt.get(x.c.id) ?? 0) > FAVORITE_COOLDOWN_MS)
-      .map((x) => ({
-        ...x,
-        key: -Math.log(Math.random() || 1e-9) / Math.max(0.02, x.score),
-      }))
-      .sort((a, b) => a.key - b.key);
+    const favorites = weightedOrder(
+      owned.map(toTrack).filter((x) => weightOf(x.id) > 0),
+      `${seed}|favorite`,
+      (x) => x.id,
+      (x) => weightOf(x.id)
+    );
+    const artists = new Set<string>();
+    const limit = Math.max(1, Math.round(opts.limit * FAVORITE_SHARE));
+    for (const f of favorites) {
+      if (artists.size >= limit) break;
+      const a = tasteArtist(f.title, f.artist);
+      if (artists.has(a) || !usable(f)) continue;
+      artists.add(a);
+      add({ ...f, recSource: "library", reason: { key: "rec.favorite", dow: curDow } });
+    }
+  }
+  if (!opts.useYouTube || recs.length >= opts.limit) return recs.slice(0, opts.limit);
 
-    // Çeşitlilik: aynı sanatçıdan en fazla 1 favori (kontenjan zaten 3).
-    const favArtists = new Set<string>();
-    let favAdded = 0;
-    for (const { c } of scored) {
-      if (favAdded >= favLimit) break;
-      // NOT: `recentlyRecommended` KASITLI olarak kontrol edilmiyor — favoriler
-      // 45-gün engelinden muaf (yukarıdaki nota bak).
-      if (taken.has(c.id)) continue;
-      if (playlistKeys.has(normKey(c.title, c.artist))) continue;
-      if (takenCores.has(songCore(c.title, c.artist))) continue; // versiyon kopyası
-      if (!isLikelySong(toTrack(c))) continue; // uzun içerik/mix ele
-      const a = c.artist.toLowerCase();
-      if (favArtists.has(a)) continue;
-      favArtists.add(a);
-      takenCores.add(songCore(c.title, c.artist));
+  // 2) YENİ ŞARKILAR: YouTube Music RADYOSU. Metin araması değil: arama video
+  // (röportaj, tepki videosu) döndürüyor, radyo yapısı gereği şarkı.
+  //
+  // Tohum adayları: sanatçı başına en güçlü TEK parça. "En iyi 12 parça"
+  // alınınca hepsi aynı sanatçı oluyor ve tek tarz geliyordu.
+  const library = await db.select<
+    { id: string; source_id: string; title: string; artist: string }[]
+  >(`SELECT id, source_id, title, artist FROM tracks WHERE source = 'youtube' AND artist <> ''`);
+  const best = new Map<string, { key: string; t: (typeof library)[number]; score: number }>();
+  for (const x of library) {
+    const key = tasteArtist(x.title, x.artist);
+    const score = (signals.trackKarma.get(x.id) ?? 0) + (signals.affinity.get(key) ?? 0);
+    if (score <= 0) continue;
+    const prev = best.get(key);
+    if (!prev || score > prev.score || (score === prev.score && x.id < prev.t.id)) {
+      best.set(key, { key, t: x, score });
+    }
+  }
+  type SeedCandidate = { key: string; t: (typeof library)[number]; score: number };
+  const excludedSeeds = new Set([...(opts.excludeSeedArtists ?? [])].map(artistKey));
+  const pool: SeedCandidate[] = [...best.values()].filter(
+    (x) =>
+      !excludedSeeds.has(x.key) &&
+      !excludedSeeds.has(artistKey(x.t.artist)) &&
+      !isBlocked(x.t.artist)
+  );
+  const locked = opts.lockedSeedArtist ? artistKey(opts.lockedSeedArtist) : null;
+  // Çarpanlar: önerince tutuyor mu × bu oturumun modu × kullanıcının elle kararı.
+  const seedWeight = (x: SeedCandidate) =>
+    rank(x.key) *
+    moodMultiplier(x.t.artist) *
+    prefWeight(x.t.artist) *
+    // Tarz kilidi: neredeyse kesin seçilsin ama çeşitlilik ölmesin.
+    (locked === x.key || locked === artistKey(x.t.artist) ? 8 : 1);
+  const draw = (from: SeedCandidate[], tag: string, n: number, w: (x: SeedCandidate) => number) =>
+    weightedOrder(from, `${seed}|${tag}`, (x) => x.t.id, w).slice(0, n);
+
+  const seeds: RadioSeed[] = [];
+  const seedKeys = new Set<string>();
+  const pushSeed = (x: RadioSeed): void => {
+    const k = artistKey(x.artist);
+    if (!x.sourceId || seedKeys.has(k)) return;
+    seedKeys.add(k);
+    seeds.push(x);
+  };
+  const failures = { tried: 0, failed: 0 };
+  let genrePool: Track[] = [];
+
+  if (filtered) {
+    genrePool = await genrePoolFor(filterQueries(filterIds), failures);
+    // Kişisel tohum yalnız bu tür havuzunda GÖRÜLEN kendi sanatçılarından.
+    const personal = Math.round(filterMix * 2);
+    if (personal > 0) {
+      const inGenre = new Set(genrePool.map((x) => tasteArtist(x.title, x.artist)));
+      for (const x of draw(pool.filter((p) => inGenre.has(p.key)), "genre", personal, seedWeight)) {
+        pushSeed({ sourceId: x.t.source_id, artist: x.t.artist });
+      }
+    }
+    for (const x of shuffledBy(genrePool, `${seed}|pool`, (x) => x.id)) {
+      if (seeds.length >= MIN_SEEDS + personal) break;
+      if (!isBlocked(effectiveArtist(x))) {
+        pushSeed({ sourceId: x.sourceId, artist: effectiveArtist(x) });
+      }
+    }
+  } else {
+    if (opts.seedTrack) pushSeed(opts.seedTrack);
+    for (const x of draw(pool, "seed", SEED_POOL, seedWeight).slice(0, 4)) {
+      pushSeed({ sourceId: x.t.source_id, artist: x.t.artist });
+    }
+    // Komşu tohumu: sevdiğin sanatçının radyosunda sık çıkan ama sende hiç
+    // sinyali olmayan sanatçı. Havuzu kütüphanenin dışına taşıyan yol bu.
+    const near = neighborSeeds(
+      signals.artistAffinity,
+      new Set([
+        ...seeds.map((x) => x.artist.trim().toLowerCase()),
+        ...(opts.excludeSeedArtists ?? []),
+      ])
+    ).slice(0, 30);
+    const [neighbor] = weightedOrder(near, `${seed}|neighbor`, (x) => x.artist, (x) => x.score);
+    if (neighbor) pushSeed({ sourceId: neighbor.sourceId, artist: neighbor.artist });
+    // Yoklama: bu oturumda denenmemiş bir tarz ("modun değişti mi?").
+    const [probe] = draw(
+      pool.filter((x) => isProbeCandidate(x.t.artist) && !seedKeys.has(artistKey(x.t.artist))),
+      "probe",
+      1,
+      (x) => x.score
+    );
+    if (probe) pushSeed({ sourceId: probe.t.source_id, artist: probe.t.artist, probe: true });
+    // SOĞUK BAŞLANGIÇ: yeni kullanıcının tohumu yoktur ve Keşfet boş dönerdi.
+    if (seeds.length < MIN_SEEDS) {
+      genrePool = await genrePoolFor(starterQueries(getLang(), seed), failures);
+    }
+  }
+
+  const needed = opts.limit - recs.length;
+  const radioCount = filtered ? seeds.length : needed <= 6 ? 3 : 6;
+  const sources: Source[] = [];
+  if (genrePool.length > 0) {
+    // Havuz üç kaynağa bölünür: sırayla alımda partinin çoğu havuzdan gelir.
+    const mixed = shuffledBy(genrePool, `${seed}|mix`, (x) => x.id);
+    const label = filterIds.join(" · ");
+    for (let k = 0; k < 3; k++) {
+      sources.push({
+        seed: { sourceId: "", artist: label },
+        tracks: mixed.filter((_, i) => i % 3 === k),
+      });
+    }
+  }
+  for (const radio of await openRadios(seeds.slice(0, radioCount), failures)) {
+    // Radyo içinde sıra: "önerince tutar mı?" ağırlıklı rastgele.
+    const strength = filtered ? filterMix : 1;
+    sources.push({
+      seed: radio.seed,
+      tracks: weightedOrder(
+        radio.tracks,
+        `${seed}|${radio.seed.sourceId}`,
+        (x) => x.id,
+        (x) => rank(tasteArtist(x.title, x.artist), strength)
+      ),
+    });
+  }
+  if (failures.tried > 0 && failures.failed === failures.tried && recs.length === 0) {
+    throw new SourcesUnreachable();
+  }
+
+  // 3) SEÇİM: kaynaklardan sırayla birer parça, parti başına sanatçı başına bir.
+  const artistsInBatch = new Set<string>();
+  // Dar türde tekrar engeli havuzu bitirebilir; ikinci tur engeli gevşetir:
+  // tür dışına çıkmak yerine türün içinde tekrar.
+  for (const allowRecent of filtered ? [false, true] : [false]) {
+    const picks = takeInTurns(
+      sources.map((x) => x.tracks),
+      opts.limit - recs.length,
+      (r, i) => {
+        const a = tasteArtist(r.title, r.artist);
+        if (r.sourceId === sources[i].seed.sourceId || artistsInBatch.has(a)) return false;
+        if (!usable(r) || (!allowRecent && recent.has(r.id))) return false;
+        artistsInBatch.add(a);
+        taken.add(r.id);
+        takenCores.add(songCore(r.title, r.artist));
+        return true;
+      }
+    );
+    for (const { item: r, stream } of picks) {
+      const from = sources[stream].seed;
       recs.push({
-        ...toTrack(c),
-        recSource: "library",
-        reason: { key: "rec.favorite", dow: curDow },
-      });
-      taken.add(c.id);
-      favAdded++;
-    }
-  }
-
-  // 3) YouTube adayları — YouTube Music RADYOSU (metin araması değil).
-  //
-  // NEDEN RADYO: eskiden `ytsearch:songs like {sanatçı}` yapılıyordu. YouTube o
-  // sorguya VİDEO döndürüyor, şarkı değil → kuyruk röportaj, tepki videosu,
-  // "5 Things You Didn't Know…", belgesel kesiti, kısa film ile doluyordu.
-  // Başlık sezgisiyle bunları ayıklamak mümkün değil ("Meet Dark R&B's Newest
-  // Darling" bir röportaj; hiçbir anahtar kelime yanlış-eleme yapmadan yakalamaz).
-  // Radyo (RDAMVM<videoId>) YouTube Music'in kendi öneri motoru → yapısı gereği
-  // yalnız şarkı. Ölçüm: seed başına ~2.9sn / 50 sonuç / 40+ farklı sanatçı.
-  //
-  // Radyo VİDEO ID ile beslenir (sanatçı adıyla değil) → seed'ler artık en güçlü
-  // sinyalli PARÇALAR. isLikelySong yine uygulanır (radyoda da 1000'de ~5 uzun
-  // içerik çıkıyor), songCore/geçmiş dışlamaları aynen geçerli.
-  if (opts.useYouTube && recs.length < opts.limit) {
-    // Seed parçaları: kütüphanedeki YouTube parçaları, sinyale göre sıralı
-    // (parça karması + sanatçı yakınlığı).
-    //
-    // ⚠️ SANATÇI BAŞINA EN İYİ TEK PARÇA. Eskiden "en iyi 12 parça" alınıyordu;
-    // son oylar tek sanatçıda toplanınca 12'nin çoğu O sanatçı oluyordu (ör. iki
-    // seed de Cordiseps) → iki radyo da aynı tarz → "hep rap öneriyor" bug'ı.
-    // Sanatçı başına tek parça = her seed FARKLI sanatçı = tarz karışımı.
-    const libTracks = await db.select<
-      { id: string; source_id: string; title: string; artist: string }[]
-    >(`SELECT id, source_id, title, artist FROM tracks WHERE source = 'youtube'`);
-    const bestPerArtist = new Map<
-      string,
-      { t: (typeof libTracks)[number]; score: number }
-    >();
-    for (const t of libTracks) {
-      const score =
-        (trackKarma.get(t.id) ?? 0) + (artistAffinity.get(rep(t.artist)) ?? 0);
-      if (score <= 0) continue;
-      const key = t.artist.toLowerCase();
-      const prev = bestPerArtist.get(key);
-      if (!prev || score > prev.score) bestPerArtist.set(key, { t, score });
-    }
-    // ⭐ AĞIRLIKLI RASTGELE ÖRNEKLEME (katı "en iyi 12" DEĞİL).
-    //
-    // Neden: playlist sinyali havuzu 8 → 184 sanatçıya çıkardı, ama katı
-    // sıralamada oy verilmiş 8 sanatçı her zaman ilk 12'yi kapardı → havuz
-    // büyümesine rağmen yine aynı tarz gelirdi. Ağırlıklı örneklemede her
-    // sanatçının seçilme ŞANSI yakınlığıyla orantılı: çok sevdiklerin sık,
-    // listendeki diğerleri seyrek ama DÜZENLİ olarak gelir (keşif/sömürü dengesi).
-    //
-    // Gumbel/exponential hilesi: key = -ln(rastgele)/ağırlık → küçükten sırala
-    // = ağırlıklı, tekrarsız örnekleme.
-    //
-    // ⭐ MOD ÇARPANI (v1.3.0): kalıcı yakınlık "genel olarak kimi seversin"i,
-    // oturum modu "BUGÜN canın ne istiyor"u söyler. Sonuna kadar dinlediğin
-    // tarzlar öne çıkar, hemen geçtiklerin geriler (taban 0.35 → hiçbiri
-    // tamamen ölmez, yoksa keşif kapanır). Bkz. lib/mood.ts.
-    const pool = [...bestPerArtist.values()].filter(
-      (x) =>
-        !opts.excludeSeedArtists?.has(x.t.artist.toLowerCase()) &&
-        !isBlocked(x.t.artist) // "bu sanatçıyı önerme"
-    );
-    const sampleWeighted = (
-      items: typeof pool,
-      n: number,
-      weight: (x: (typeof pool)[number]) => number
-    ) =>
-      items
-        .map((x) => ({
-          t: x.t,
-          key: -Math.log(Math.random() || 1e-9) / Math.max(0.02, weight(x)),
-        }))
-        .sort((a, b) => a.key - b.key)
-        .slice(0, n)
-        .map((x) => x.t);
-
-    // ⭐ Katmanlar çarpılır:
-    //   rankWeight      → ÖNERİNCE TUTUYOR MU: tamamlama oranı, yakınlık,
-    //                     bıkkınlık ve kabul oranı tek modelde (tasteCore.ts)
-    //   moodMultiplier  → BU OTURUMDAKİ mod (lib/mood.ts)
-    //   tasteBoost      → BU SAAT/GÜN bağlamı, güvene göre (lib/taste.ts)
-    //   prefWeight      → KULLANICININ ELLE KARARI (lib/prefs.ts). Diğerleri
-    //                     davranıştan çıkarım yapar; bu, doğrudan söylenmiş
-    //                     olandır → en son çarpan, hepsini ezebilir.
-    const seedWeight = (a: string) => {
-      const base = rankWeight(a) * moodMultiplier(a) * tasteBoost(a) * prefWeight(a);
-      // Tarz kilidi: kilitli sanatçı neredeyse kesin seçilsin (×8), ama diğer
-      // katmanlar tamamen susturulmasın — çeşitlilik bir miktar kalsın.
-      return opts.lockedSeedArtist &&
-        a.toLowerCase() === opts.lockedSeedArtist.toLowerCase()
-        ? base * 8
-        : base;
-    };
-
-    const moodSeeds = sampleWeighted(pool, 12, (x) => seedWeight(x.t.artist));
-
-    // Zaten sevilen sanatçılar — yeni sanatçı keşiflerini işaretlemek için.
-    const knownArtists = new Set(
-      [...artistAffinity.keys()].map((a) => artistKey(a))
-    );
-
-    const needed = opts.limit - recs.length;
-
-    // ── Tohumları topla ────────────────────────────────────────────────────
-    // ⚠️ Eskiden yalnız 3 radyo açılıyordu → bir partide 3 tarz → kullanıcının
-    // "hep aynı 3-4 sanatçı" şikâyeti. Artık 6 radyo (2 dalga × 3 eşzamanlı):
-    // yt-dlp throttle sınırı eşzamanlılıkta, TOPLAM sayıda değil.
-    type RadioSeed = { sourceId: string; artist: string; probe?: boolean };
-    const seeds: RadioSeed[] = [];
-    const seenSeedArtist = new Set<string>();
-    const pushSeed = (s: RadioSeed) => {
-      const k = artistKey(s.artist);
-      if (!s.sourceId || seenSeedArtist.has(k)) return;
-      seenSeedArtist.add(k);
-      seeds.push(s);
-    };
-
-    const filterIds = opts.filters ?? [];
-    let genrePool: Track[] = [];
-    if (filterIds.length > 0) {
-      // FİLTRELİ MOD — kullanıcının istediği karışım:
-      //  (a) hiç bilmediği sanatçılar → küratörlü tür havuzundan DOĞRUDAN,
-      //  (b) tanıdık sanatçının bilmediği şarkısı → havuzla KESİŞEN kendi
-      //      sanatçılarının radyosundan.
-      genrePool = await genrePoolFor(filterIds);
-      // ⛔ ESKİ HÂLİ (v1.4–1.9.6): 1 tohum kullanıcının KENDİ sanatçısından
-      // seçiliyordu ve tüm radyo sonuçları kişisel yakınlığa göre öne
-      // çekiliyordu. Havuz (45 gün engeliyle) tükenince round-robin boşalan
-      // kaynakları atlıyor ve kuyruğu TAMAMEN o kişisel radyo dolduruyordu →
-      // kullanıcının gördüğü "bir süre sonra filtrenin çok dışında öneriyor".
-      // Kullanıcının kararı: "filtre kullandığımda zevk profilimden AYRI
-      // önersin". Artık tohumlar TÜR HAVUZUNDAKİ şarkılardır; YouTube
-      // Music'in o şarkılar için kurduğu radyo türde kalır, havuz biterse
-      // kuyruğu yine türdeki radyolar besler.
-      // ⭐ KARIŞIM ORANI (v1.9.8, Keşfet'teki kaydırıcı): 0 → yalnız filtre
-      // (varsayılan, yukarıdaki karar); arttıkça 1-2 tohum kullanıcının KENDİ
-      // sanatçılarından gelir — ama yalnız tür havuzunda GÖRÜLEN sanatçılar
-      // (kesişim), yani "bu türde benim sevdiklerim". Türün dışına taşmaz.
-      const personalSeeds = Math.round(filterMix * 2);
-      if (personalSeeds > 0) {
-        const poolArtists = new Set(genrePool.map((t) => effectiveArtist(t).toLowerCase()));
-        const mineInGenre = pool.filter((x) => poolArtists.has(x.t.artist.toLowerCase()));
-        for (const t of sampleWeighted(mineInGenre, personalSeeds, (x) => seedWeight(x.t.artist))) {
-          pushSeed({ sourceId: t.source_id, artist: t.artist });
-        }
-      }
-      const seedPool = shuffleArray(genrePool).filter((t) => t.sourceId);
-      const usedArtists = new Set<string>();
-      for (const t of seedPool) {
-        if (seeds.length >= 3 + personalSeeds) break;
-        const a = effectiveArtist(t).toLowerCase();
-        if (usedArtists.has(a) || isBlocked(a)) continue;
-        usedArtists.add(a);
-        pushSeed({ sourceId: t.sourceId, artist: effectiveArtist(t) });
-      }
-    } else {
-      // FİLTRESİZ: saf öğrenme + mod.
-      for (const t of moodSeeds.slice(0, 4)) {
-        pushSeed({ sourceId: t.source_id, artist: t.artist });
-      }
-
-      // ⭐ KOMŞU TOHUMU (v1.8.0, lib/graph.ts): sevdiğin sanatçının radyosunda
-      // sık çıkan ama SENDE HİÇ SİNYALİ OLMAYAN sanatçı.
-      //
-      // Neden gerekli: yukarıdaki `pool` yalnızca `tracks` tablosunda parçası
-      // OLAN ve puanı > 0 sanatçılardan kuruluyor → model ancak zaten tanıdığı
-      // sanatçıların radyosunu açabiliyordu. Havuzu kütüphanenin dışına taşıyan
-      // tek yol bu. Tohum videosu grafikteki `sample_id`'den gelir.
-      // Grafik komşuları ham küçük harf adla tutulur (graph.ts).
-      const nbExclude = new Set(seeds.map((x) => x.artist.trim().toLowerCase()));
-      for (const a of opts.excludeSeedArtists ?? []) nbExclude.add(a);
-      const nbPicked = neighborSeeds(artistAffinity, nbExclude)
-        .slice(0, 30)
-        .map((n) => ({
-          n,
-          key: -Math.log(Math.random() || 1e-9) / Math.max(0.02, n.score),
-        }))
-        .sort((a, b) => a.key - b.key)[0];
-      if (nbPicked) {
-        pushSeed({
-          sourceId: nbPicked.n.sourceId,
-          artist: nbPicked.n.artist,
-        });
-      }
-      // ⭐ PROB: modu ölçülmemiş bir tarzdan tohum ekle → "modun değişti mi?"
-      // testi. Bundan gelen parçalar isProbe işaretlenir; kullanıcı bunları
-      // dinlerse mod o yöne kayar (lib/mood.ts).
-      const probe = sampleWeighted(
-        pool.filter(
-          (x) =>
-            isProbeCandidate(x.t.artist) &&
-            !seenSeedArtist.has(artistKey(x.t.artist))
-        ),
-        1,
-        (x) => x.score
-      )[0];
-      if (probe) {
-        pushSeed({ sourceId: probe.source_id, artist: probe.artist, probe: true });
-      }
-    }
-
-    const radioCount = filtered
-      ? seeds.length
-      : Math.min(seeds.length, needed <= 6 ? 3 : 6);
-    const chosen = seeds.slice(0, radioCount);
-
-    // Radyoları 3'erli DALGALAR hâlinde çek (aynı anda en fazla 3 yt-dlp →
-    // throttle güvenli; toplamda 6 tohum → 6 farklı tarz).
-    const radios: { seed: RadioSeed; results: Track[] }[] = [];
-    for (let start = 0; start < chosen.length; start += 3) {
-      const wave = await Promise.all(
-        chosen.slice(start, start + 3).map(async (seed) => {
-          try {
-            const results = await invoke<Track[]>("music_radio", {
-              videoId: seed.sourceId,
-              limit: 50,
-            });
-            // Karıştır — ama SAF rastgele değil: kullanıcının yakınlık duyduğu
-            // sanatçılar hafifçe öne çekilir (Gumbel: key = -ln(rnd)/ağırlık).
-            // Tür bozulmaz (parçalar zaten o radyodan), yalnız tanıdık olanlar
-            // biraz öne gelir → istenen "karışık" tat.
-            // Filtreli modda zevk sıralamaya yalnız KARIŞIM ORANI kadar karışır
-            // (0 → saf rastgele).
-            const affinityScale = filtered ? filterMix : 1;
-            const weighted =
-              affinityScale === 0
-              ? shuffleArray(results)
-              : results
-                  .map((r) => ({
-                    r,
-                    key:
-                      -Math.log(Math.random() || 1e-9) /
-                      rankWeight(effectiveArtist(r), affinityScale),
-                  }))
-                  .sort((a, b) => a.key - b.key)
-                  .map((x) => x.r);
-            return { seed, results: weighted };
-          } catch (e) {
-            console.error("[resonance] radyo alınamadı:", e);
-            return { seed, results: [] as Track[] };
-          }
-        })
-      );
-      radios.push(...wave);
-      // ⭐ Grafiği besle: kuyruğa yalnız 3-4 parça giriyor, geri kalan ~46
-      // sonuç şimdiye kadar ÇÖPE GİDİYORDU. "Bu radyoda şu sanatçı çıktı"
-      // bilgisi bir benzerlik kenarıdır (lib/graph.ts). Beklemiyoruz —
-      // öneri gecikmesine eklenmesin; hatası kendi içinde yutuluyor.
-      for (const r of wave) {
-        if (r.seed.sourceId && r.results.length > 0) {
-          void noteRadioResults(r.seed.artist, r.results);
-        }
-      }
-    }
-
-    // ⭐ Tür havuzunu İKİ sahte radyo olarak ekle. Round-robin her kaynaktan
-    // sırayla parça aldığı için bu, partinin ~yarısının küratörlü havuzdan
-    // (yeni sanatçılar), ~yarısının kullanıcının kendi tür sanatçılarının
-    // radyosundan (tanıdık sanatçı, bilinmeyen şarkı) gelmesini sağlar.
-    if (genrePool.length > 0) {
-      // Havuzu ÜÇ sahte radyoya böl (kişisel radyo 1 tane) → round-robin'de
-      // her 4 parçanın 3'ü filtreden gelir.
-      const n = Math.ceil(genrePool.length / 3);
-      const label = filterIds.join(" · ");
-      radios.unshift(
-        { seed: { sourceId: "", artist: label }, results: genrePool.slice(0, n) },
-        { seed: { sourceId: "", artist: label }, results: genrePool.slice(n, n * 2) },
-        { seed: { sourceId: "", artist: label }, results: genrePool.slice(n * 2) }
-      );
-    }
-
-    // ⚠️ ROUND-ROBIN: her radyodan SIRAYLA birer parça al.
-    // Eskiden radyolar sırayla tüketiliyordu → ilk radyo 20 kontenjanın hepsini
-    // doldurup ikinciye hiç sıra gelmiyordu (tek tarz). Round-robin tarzları
-    // gerçekten karıştırır.
-    //
-    // Sanatçı sınırı (2): radyonun BAŞI seed sanatçının kendi şarkılarıyla dolu
-    // (Tarkan radyosunda ilk 3 parça Tarkan) → sınır olmadan kuyruk ona döner.
-    const radioArtistCount = new Map<string, number>();
-    // ⭐ FİLTRE UNUTULMASIN (v1.9.9): dar bir türde 14 günlük tekrar engeli de
-    // havuzu bitirebiliyor; o zaman kuyruk kısalıyor ve besleme boş dönüyordu.
-    // İkinci tur engeli GEVŞETİR — tür dışına çıkmak yerine türün içinde
-    // daha önce önerilmiş (ama bu oturumda çalınmamış) parçalar gelir.
-    for (const allowRecent of filtered ? [false, true] : [false]) {
-    const cursors = radios.map(() => 0);
-    let exhausted = false;
-    while (recs.length < opts.limit && !exhausted) {
-      exhausted = true;
-      for (let ri = 0; ri < radios.length; ri++) {
-        if (recs.length >= opts.limit) break;
-        const { seed, results } = radios[ri];
-        // Bu radyoda uygun bir sonraki parçayı bul.
-        while (cursors[ri] < results.length) {
-          const r = results[cursors[ri]++];
-          if (taken.has(r.id)) continue;
-          // Yeni keşifler 45-gün tekrar engeline TABİ (favoriler değil, bkz. yukarı).
-          if (!allowRecent && recentlyRecommended.has(r.id)) continue;
-          if (r.sourceId === seed.sourceId) continue; // seed'in kendisi
-          if (playlistKeys.has(normKey(r.title, r.artist))) continue;
-          if (takenCores.has(songCore(r.title, r.artist))) continue; // versiyon kopyası
-          if (!isLikelySong(r)) continue; // radyoda da nadiren uzun içerik çıkar
-          // Engellenen sanatçı: tohum olmasa bile radyodan gelebilir → ele.
-          if (isBlocked(effectiveArtist(r))) continue;
-          // Parti başına SANATÇI BAŞINA 1 PARÇA (eskiden 2'ydi; kullanıcı
-          // "2 sanatçıdan 4 şarkı geldi" dedi). effectiveArtist: YT Music liste
-          // girdilerinde artist alanı KANAL adıdır, gerçek sanatçı başlıkta.
-          const a = artistKey(effectiveArtist(r));
-          if ((radioArtistCount.get(a) ?? 0) >= 1) continue;
-          radioArtistCount.set(a, (radioArtistCount.get(a) ?? 0) + 1);
-          const newArtist = !knownArtists.has(a);
-          recs.push({
-            ...r,
-            recSource: "youtube",
-            seedArtist: seed.artist,
-            isProbe: seed.probe,
-            reason: newArtist
-              ? { key: "rec.newDiscovery", seed: seed.artist, artist: r.artist }
-              : { key: "rec.contextual", seed: seed.artist, dow: curDow },
-          });
-          taken.add(r.id);
-          takenCores.add(songCore(r.title, r.artist));
-          exhausted = false; // bu turda en az bir parça eklendi
-          break; // sıra diğer radyoya
-        }
-      }
-    }
-    }
-
-    // Soğuk başlangıç YEDEĞİ: hiç sinyal yok (yeni kullanıcı) ya da radyolar
-    // boş döndü → eski metin-araması yolu. Kalitesi düşük ama hiç yoktan iyi;
-    // birkaç oy/dinleme sonrası radyo devreye girer ve burası bir daha çalışmaz.
-    if (recs.length < opts.limit) {
-      await addSearchFallback(db, opts, recs, {
-        taken,
-        takenCores,
-        playlistKeys,
-        recentlyRecommended,
+        ...r,
+        recSource: "youtube",
+        seedArtist: from.artist || undefined,
+        isProbe: from.probe,
+        reason:
+          !from.artist
+            ? { key: "rec.starter" }
+            : signals.affinity.has(tasteArtist(r.title, r.artist))
+              ? { key: "rec.contextual", seed: from.artist, dow: curDow }
+              : { key: "rec.newDiscovery", seed: from.artist, artist: r.artist },
       });
     }
   }
-
   return recs.slice(0, opts.limit);
 }
 
+/** Son 45 günün önerileri: ne zaman önerildi, o günden beri çalındı mı? */
+async function recommendedRows(now: number): Promise<RecommendedRow[]> {
+  const db = await getDb();
+  return db.select<RecommendedRow[]>(
+    `SELECT r.track_id, MAX(r.recommended_at) AS recommended_at,
+            (SELECT MAX(h.played_at) FROM play_history h
+              WHERE h.track_id = r.track_id AND h.played_at >= MIN(r.recommended_at)) AS heard_at
+       FROM recommendation_history r
+      WHERE r.recommended_at >= $1 GROUP BY r.track_id`,
+    [now - HEARD_BLOCK_DAYS * DAY_MS]
+  );
+}
+
+/** Yakında önerilmiş, geri gelmemesi gereken parçalar (liste radyosu da kullanır). */
+export async function recentlyRecommended(now: number, narrow: boolean): Promise<Set<string>> {
+  return blockedByHistory(await recommendedRows(now), now, narrow);
+}
+
+/** Radyoları 3'erli dalgalarla açar (YouTube sınırı eşzamanlılıkta). */
+async function openRadios(
+  seeds: RadioSeed[],
+  failures: { tried: number; failed: number }
+): Promise<Source[]> {
+  const out: Source[] = [];
+  for (let i = 0; i < seeds.length; i += RADIO_WAVE) {
+    const wave = await Promise.all(
+      seeds.slice(i, i + RADIO_WAVE).map(async (seed) => {
+        failures.tried += 1;
+        try {
+          const tracks = await invoke<Track[]>("music_radio", {
+            videoId: seed.sourceId,
+            limit: RADIO_LIMIT,
+          });
+          // Kuyruğa girmeyen sonuçlar da benzerlik bilgisidir (lib/graph.ts).
+          if (tracks.length > 0) void noteRadioResults(seed.artist, tracks);
+          return { seed, tracks };
+        } catch (e) {
+          failures.failed += 1;
+          console.error("[resonance] radyo alınamadı:", e);
+          return { seed, tracks: [] as Track[] };
+        }
+      })
+    );
+    out.push(...wave);
+  }
+  return out;
+}
+
+/** Yeni kullanıcı için: dilinin popüleri ve birbirinden uzak üç tür. */
+const STARTER_FILTERS = ["pop", "rock", "rap", "electronic", "rnb", "indie"];
+
+export function starterQueries(lang: Lang, seed: string): FilterQuery[] {
+  const own = lang === "tr" ? ["turkish"] : [];
+  const others = shuffledBy(STARTER_FILTERS, seed, (id) => id);
+  return [...own, ...others].slice(0, 3).flatMap((id) => filterQueries([id]));
+}
+
 /**
- * Filtrelerden (tür / ruh hali) radyo TOHUMU üretir.
- *
- * Akış: filtre sorgusuyla YouTube'da ara → `isLikelySong`ten geçen ilk birkaç
- * sonuçtan rastgele biri tohum olur → asıl parçalar o tohumun RADYOSUNDAN gelir.
- *
- * ⚠️ Arama sonuçları DOĞRUDAN öneri olarak kullanılmaz (CLAUDE.md: metin araması
- * röportaj/tepki videosu döndürür). Yalnız tohum seçilir ve tohum da süre +
- * başlık filtresinden geçer. Radyo yapısı gereği şarkı döndürdüğü için tarz
- * tutarlılığı oradan gelir.
+ * TÜR HAVUZU: YouTube Music'in küratörlü tür/ruh hali listelerinden şarkılar
+ * (bkz. ytdlp::music_genre_pool).
  */
-/**
- * Filtre(ler) için TÜR HAVUZU: YouTube Music'in küratörlü tür/ruh hali
- * listelerinden gerçek şarkılar (bkz. ytdlp::music_genre_pool).
- *
- * Bu havuz iki işe yarar:
- *  1. Doğrudan öneri adayı → kullanıcının HİÇ BİLMEDİĞİ sanatçılar.
- *  2. ⭐ TÜR ETİKETİ KAYNAĞI: veritabanında tür alanı yok. Kullanıcının hangi
- *     sanatçısının "rock" olduğunu bilmiyoruz — ama havuzdaki sanatçılarla
- *     KESİŞTİRİNCE öğreniyoruz. O kesişim = "kullanıcının bu türdeki
- *     sanatçıları" → onların radyosu, tanıdık sanatçının BİLİNMEYEN şarkısını
- *     getirir. Kullanıcının istediği karışım tam olarak budur.
- */
-async function genrePoolFor(filterIds: string[]): Promise<Track[]> {
-  // Seçilen HER tür temsil edilsin (queriesFor tür başına 1 sorgu üretir).
-  const queries = filterQueries(filterIds);
-  if (queries.length === 0) return [];
-  const out: Track[] = [];
-  const seen = new Set<string>();
+async function genrePoolFor(
+  queries: FilterQuery[],
+  failures: { tried: number; failed: number }
+): Promise<Track[]> {
   const waves = await Promise.all(
     queries.map(async (q) => {
+      failures.tried += 1;
       try {
         const pool = await invoke<Track[]>("music_genre_pool", { query: q.query, limit: 60 });
-        // ⭐ Havuzdaki sanatçıları YALNIZ bu sorgunun filtreleriyle etiketle
-        // (lib/tags.ts): sanatçı → "sakin/rock" eşlemesinin tek kaynağı bu.
-        // Beklemiyoruz, öneri gecikmesine eklenmesin.
+        // Sanatçı yalnız bu sorgunun filtreleriyle etiketlenir (lib/tags.ts).
         void noteGenrePool(q.ids, pool);
         return pool;
       } catch (e) {
+        failures.failed += 1;
         console.error("[resonance] tür havuzu alınamadı:", q.query, e);
         return [] as Track[];
       }
     })
   );
-  for (const w of waves) {
-    for (const t of w) {
-      if (!t.sourceId || seen.has(t.id)) continue;
-      seen.add(t.id);
-      out.push(t);
-    }
-  }
-  return out;
-}
-
-/**
- * Gerçek sanatçı adı. YouTube Music liste girdilerinde `artist` alanı çoğu zaman
- * KANAL adıdır ("MuzikPlay", "netd müzik") — sanatçı başlıkta gizlidir
- * ("Can Koç - Gökyüzünü Tutamam"). Çeşitlilik sayacı ve kullanıcı sanatçılarıyla
- * kesişim bu ada göre yapılmalı, yoksa tek kanal tüm partiyi doldurur.
- */
-function effectiveArtist(t: Track): string {
-  const dash = t.title.split(/\s[-–—]\s/);
-  if (dash.length > 1 && dash[0].trim().length >= 2) return dash[0].trim();
-  return t.artist;
-}
-
-// Metin-araması yolu — YALNIZCA soğuk başlangıç yedeği (bkz. yukarıdaki not).
-async function addSearchFallback(
-  db: Awaited<ReturnType<typeof getDb>>,
-  opts: RecommendOpts,
-  recs: Recommendation[],
-  ctx: {
-    taken: Set<string>;
-    takenCores: Set<string>;
-    playlistKeys: Set<string>;
-    recentlyRecommended: Set<string>;
-  }
-): Promise<void> {
-  const { taken, takenCores, playlistKeys, recentlyRecommended } = ctx;
-
-  // Seed: listenin kendi sanatçıları (sinyal yok, elde başka bir şey yok).
-  const plArtists = await db.select<{ artist: string; c: number }[]>(
-    `SELECT t.artist, COUNT(*) AS c
-     FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
-     WHERE pt.playlist_id = $1 AND t.artist <> '' AND pt.deleted = 0
-     GROUP BY t.artist ORDER BY c DESC LIMIT 8`,
-    [opts.playlistId]
-  );
-  // ⚠️ `sort(() => Math.random() - 0.5)` DÜZGÜN KARIŞTIRMAZ (karşılaştırma
-  // tutarsız olduğu için ilk öğeler öne yığılır) → Fisher-Yates.
-  const seedPool = shuffleArray(plArtists.map((r) => r.artist));
-  if (seedPool.length === 0) return;
-
-  const needed = opts.limit - recs.length;
-  const seedCount = Math.min(seedPool.length, Math.max(2, Math.ceil(needed / 2)));
-  const seeds = seedPool.slice(0, seedCount);
-  const perSeed = Math.max(2, Math.min(4, Math.ceil(needed / Math.max(1, seedCount))));
-
-  // Aramaları 3'erli gruplar hâlinde PARALEL çalıştır — tek tek beklenince
-  // (seed başına ~1-3 sn) çok yavaş. 3'ten fazla eşzamanlı yt-dlp throttle riski.
-  const searches: { seed: string; results: Track[] }[] = [];
-  for (let start = 0; start < seeds.length; start += 3) {
-    const out = await Promise.all(
-      seeds.slice(start, start + 3).map(async (seed) => {
-        try {
-          const results = await invoke<Track[]>("search_youtube", {
-            query: `${seed} songs`,
-            limit: 15,
-            cookiesBrowser: useSettingsStore.getState().cookiesBrowser,
-          });
-          return { seed, results };
-        } catch (e) {
-          console.error("[resonance] yedek arama başarısız:", e);
-          return { seed, results: [] as Track[] };
-        }
-      })
-    );
-    searches.push(...out);
-  }
-
-  for (const { seed, results } of searches) {
-    if (recs.length >= opts.limit) break;
-    let added = 0;
-    for (const r of results) {
-      if (recs.length >= opts.limit) break;
-      if (taken.has(r.id) || added >= perSeed) continue;
-      if (recentlyRecommended.has(r.id)) continue;
-      if (playlistKeys.has(normKey(r.title, r.artist))) continue;
-      if (takenCores.has(songCore(r.title, r.artist))) continue;
-      if (!isLikelySong(r)) continue;
-      recs.push({
-        ...r,
-        recSource: "youtube",
-        reason: { key: "rec.fromPlaylist", seed },
-      });
-      taken.add(r.id);
-      takenCores.add(songCore(r.title, r.artist));
-      added++;
-    }
-  }
+  const seen = new Set<string>();
+  return waves.flat().filter((x) => {
+    if (!x.sourceId || seen.has(x.id)) return false;
+    seen.add(x.id);
+    return true;
+  });
 }
 
 /**

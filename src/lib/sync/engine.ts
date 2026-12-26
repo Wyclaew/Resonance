@@ -102,12 +102,14 @@ export const SYNCED_SETTING_KEYS = new Set([
 // oynatıcının konumu — ekran düzeni cihaza göre değişir).
 /** Liste başına ayarlar: anahtarın sonunda liste kimliği durur. */
 export const PLAY_MODE_PREFIX = "playlist.playMode.";
+/** Anahtarı veriyle uzayan ayarlar (`playlist.prior/block.`, `rec.snooze.`: recBlocks.ts). */
+const SYNCED_PREFIXES = [PLAY_MODE_PREFIX, "playlist.prior.", "playlist.block.", "rec.snooze."];
 export function isSyncedSetting(key: string): boolean {
-  return SYNCED_SETTING_KEYS.has(key) || key.startsWith(PLAY_MODE_PREFIX);
+  return SYNCED_SETTING_KEYS.has(key) || SYNCED_PREFIXES.some((p) => key.startsWith(p));
 }
 const SETTINGS_WHERE = `(key IN (${[...SYNCED_SETTING_KEYS]
   .map((k) => `'${k}'`)
-  .join(", ")}) OR key LIKE '${PLAY_MODE_PREFIX}%')`;
+  .join(", ")})${SYNCED_PREFIXES.map((p) => ` OR key LIKE '${p}%'`).join("")})`;
 
 // ⚠️ SIRA ÖNEMLİ — yabancı anahtar bağımlılığı:
 // playlist_tracks → playlists(id) ve tracks(id). Ebeveynler önce gelmeli,
