@@ -68,6 +68,33 @@ fn prune(dir: &Path, urls: &[String]) -> usize {
         .count()
 }
 
+fn client() -> anyhow::Result<reqwest::blocking::Client> {
+    Ok(reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(6))
+        .build()?)
+}
+
+fn save(client: &reqwest::blocking::Client, url: &reqwest::Url, path: &Path) -> anyhow::Result<()> {
+    let body = download(client, url)?;
+    // Önce geçici ad: yarım kalan dosya "kapak var" sayılmasın.
+    let tmp = path.with_extension("part");
+    std::fs::write(&tmp, body)?;
+    Ok(std::fs::rename(&tmp, path)?)
+}
+
+/// Kapağın diskteki yolu; yoksa indirir, indirilemezse None. BLOKLAR.
+/// İndirilenlere ait olmayanları haftalık bakım siler (`cache_covers`, `all`).
+#[cfg(target_os = "macos")]
+pub fn local_path(app: &AppHandle, raw: &str) -> Option<PathBuf> {
+    let path = dir(app).ok()?.join(file_name(raw));
+    if !path.exists() {
+        let url = reqwest::Url::parse(raw).ok().filter(host_allowed)?;
+        save(&client().ok()?, &url, &path).ok()?;
+    }
+    Some(path)
+}
+
 /// Eksik kapakları indirir. `all`: liste indirilenlerin TAMAMI, gerisi silinir.
 #[tauri::command]
 pub async fn cache_covers(app: AppHandle, urls: Vec<String>, all: bool) -> Result<u32, String> {
@@ -76,11 +103,7 @@ pub async fn cache_covers(app: AppHandle, urls: Vec<String>, all: bool) -> Resul
         if all {
             prune(&dir, &urls);
         }
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .connect_timeout(Duration::from_secs(6))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let client = client().map_err(|e| e.to_string())?;
         let (mut saved, mut failed) = (0, 0);
         for raw in &urls {
             let path = dir.join(file_name(raw));
@@ -90,12 +113,7 @@ pub async fn cache_covers(app: AppHandle, urls: Vec<String>, all: bool) -> Resul
             if path.exists() {
                 continue;
             }
-            // Önce geçici ad: yarım kalan dosya "kapak var" sayılmasın.
-            let tmp = path.with_extension("part");
-            let done = download(&client, &url)
-                .and_then(|b| Ok(std::fs::write(&tmp, b)?))
-                .and_then(|()| Ok(std::fs::rename(&tmp, &path)?));
-            if done.is_ok() {
+            if save(&client, &url, &path).is_ok() {
                 saved += 1;
                 failed = 0;
             } else {

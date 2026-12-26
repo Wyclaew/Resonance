@@ -850,3 +850,8 @@ textarea:focus-visible {
 :root[data-look="print"] .animate-fade-in {
   animation: print-in 0.24s steps(4) backwards;
 }
+
+/* Çevrimdışıyken bulunamayan kapak: tarayıcının kırık resim simgesi görünmesin. */
+img[data-missing] {
+  visibility: hidden;
+}
