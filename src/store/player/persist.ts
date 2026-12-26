@@ -89,7 +89,6 @@ export function persistPlaybackState(force = false) {
     st.positionMs,
     isDiscovery ? null : st.radioPlaylistId ?? c.playlistId ?? null,
     st.discoveryFilters,
-    st.discoverySeedArtists,
-    force
+    st.discoverySeedArtists
   );
 }

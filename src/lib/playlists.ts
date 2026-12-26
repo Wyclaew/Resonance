@@ -348,8 +348,10 @@ export async function getPlaylistTracks(
     }[]
   >(
     `SELECT t.id, t.source, t.source_id AS sourceId, t.title, t.artist, t.album,
-            t.duration_ms AS durationMs, t.thumbnail, t.added_at AS addedAt,
-            pt.position
+            t.duration_ms AS durationMs, t.thumbnail,
+            -- Parçanın değil ÜYELİĞİN tarihi: "son eklenen" sıralaması listeye
+            -- eklenme zamanına bakar.
+            pt.added_at AS addedAt, pt.position
      FROM playlist_tracks pt
      JOIN tracks t ON t.id = pt.track_id
      WHERE pt.playlist_id = $1 AND pt.deleted = 0
@@ -503,7 +505,7 @@ export async function voteTrack(
 // Silme cooldown'ı da kaldırır
 // (MAX(created_at) küçülür), böylece kullanıcı hemen doğru oyu verebilir.
 export async function undoVote(
-  playlistId: string,
+  _playlistId: string,
   trackId: string
 ): Promise<boolean> {
   const db = await getDb();

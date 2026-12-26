@@ -23,7 +23,7 @@ import UpdateDialog, { type UpdateInfo } from "./components/UpdateDialog";
 import { loadSettings, setSetting } from "./lib/settings";
 import { auditRelinks } from "./lib/relinkAudit";
 import { onAuthEvent, wasSignOutIntentional } from "./lib/sync/client";
-import { latestRemoteQueue, localQueueUpdatedAt } from "./lib/deviceQueue";
+import { latestRemoteQueue, localQueueUpdatedAt, shouldOfferQueue } from "./lib/deviceQueue";
 import { t } from "./lib/i18n";
 import { useToastStore } from "./store/useToastStore";
 import { autoDownloadTopTracks, pruneAudioCache } from "./lib/library";
@@ -125,8 +125,6 @@ function CurrentView() {
 //
 // Diğer iki açık yol duruyor: Şu An'daki "kaldığın yer" kartı ve Keşfet'teki
 // "Başka cihaz" seçici.
-const OFFER_KEY = "resonance.lastOfferedRemoteQueue";
-
 async function offerRemoteQueue(): Promise<void> {
   const st = usePlayerStore.getState();
   if (st.status === "playing" || st.status === "loading") return;
@@ -136,13 +134,7 @@ async function offerRemoteQueue(): Promise<void> {
     localQueueUpdatedAt(),
   ]);
   if (!remote || remote.updatedAt <= localAt) return;
-  // Aynı kuyruk için bir kez sor, her açılışta dırdır etme.
-  try {
-    if (localStorage.getItem(OFFER_KEY) === String(remote.updatedAt)) return;
-    localStorage.setItem(OFFER_KEY, String(remote.updatedAt));
-  } catch {
-    /* localStorage yoksa yine de sor */
-  }
+  if (!shouldOfferQueue(remote)) return;
 
   useToastStore.getState().show(
     t("sync.remoteQueueOffer", { device: remote.deviceName }),

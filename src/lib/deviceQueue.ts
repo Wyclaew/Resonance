@@ -16,8 +16,9 @@ import { notifyLocalChange } from "./sync/engine";
 // filtreler ve tohum sanatçılar. Cihaz başına tek satır → çakışma yok
 // (now_playing ile aynı desen).
 //
-// ⚠️ Yazım THROTTLE'lı: kuyruk JSON'u ~20 parça için birkaç KB; her şarkı
-// değişiminde göndermek senkronu boğar.
+// ⚠️ Kuyruk JSON'u onlarca KB olabiliyor: yalnız kuyruk ya da sıradaki yer
+// DEĞİŞİNCE yazılır. Akan konum burada tutulmaz; okurken `now_playing`den alınır
+// (o satır küçük ve zaten 15 saniyede bir tazeleniyor).
 // ═══════════════════════════════════════════════════════════════════════════
 
 export interface RemoteQueue {
@@ -42,9 +43,7 @@ function deviceName(): string {
   return "Device";
 }
 
-const WRITE_EVERY_MS = 20_000;
-let lastWrite = 0;
-let lastPayload = "";
+let lastWritten = "";
 
 export async function publishDeviceQueue(
   mode: "discovery" | "normal",
@@ -53,18 +52,14 @@ export async function publishDeviceQueue(
   positionMs: number,
   playlistId: string | null,
   filters: string[],
-  seeds: string[],
-  force = false
+  seeds: string[]
 ): Promise<void> {
   if (!isTauri() || queue.length === 0) return;
   const now = Date.now();
   const queueJson = JSON.stringify(queue);
-  // Kuyruk değişmediyse yalnız index/pozisyon için sık sık yazma.
-  if (!force && now - lastWrite < WRITE_EVERY_MS && queueJson === lastPayload) {
-    return;
-  }
-  lastWrite = now;
-  lastPayload = queueJson;
+  const state = JSON.stringify([mode, playlistId, queueIndex, filters, seeds]) + queueJson;
+  if (state === lastWritten) return;
+  lastWritten = state; // await'ten ÖNCE: art arda çağrılar aynı satırı iki kez yazmasın
   try {
     const db = await getDb();
     await db.execute(
@@ -93,6 +88,7 @@ export async function publishDeviceQueue(
     );
     notifyLocalChange();
   } catch (e) {
+    lastWritten = ""; // sonraki çağrı yeniden denesin
     console.error("[resonance] cihaz kuyruğu yazılamadı:", e);
   }
 }
@@ -102,50 +98,30 @@ export async function publishDeviceQueue(
  * Bulutta tablo yoksa / senkron kapalıysa sessizce null döner.
  */
 export async function latestRemoteQueue(): Promise<RemoteQueue | null> {
-  if (!isTauri()) return null;
+  return (await listRemoteQueues())[0] ?? null;
+}
+
+const OFFER_KEY = "resonance.lastOfferedRemoteQueue";
+/** Diğer cihaz bu kadar susup yeniden başladıysa yeni bir dinleme sayılır. */
+const OFFER_GAP_MS = 30 * 60_000;
+
+/**
+ * "Diğer cihazın kuyruğu getirilsin mi?" sorulsun mu? Dinleme başına BİR kez:
+ * diğer cihaz çaldıkça satırı tazelenir ve eskiden her tazelemede yeniden
+ * soruluyordu. Görülen zaman her çağrıda ilerler.
+ */
+export function shouldOfferQueue(remote: RemoteQueue): boolean {
   try {
-    const db = await getDb();
-    const rows = await db.select<
-      {
-        device_id: string;
-        device_name: string | null;
-        mode: string | null;
-        playlist_id: string | null;
-        queue_json: string;
-        queue_index: number;
-        position_ms: number;
-        filters_json: string | null;
-        seeds_json: string | null;
-        updated_at: number;
-      }[]
-    >(
-      `SELECT device_id, device_name, mode, playlist_id, queue_json, queue_index,
-              position_ms, filters_json, seeds_json, updated_at
-         FROM device_queue
-        WHERE deleted = 0 AND device_id <> $1 AND queue_json <> ''
-          AND COALESCE(device_name, '') <> $2
-        ORDER BY updated_at DESC LIMIT 1`,
-      [getDeviceId(), deviceName() === "Device" ? "\u0000" : deviceName()]
+    const seen = JSON.parse(localStorage.getItem(OFFER_KEY) ?? "{}");
+    const known = typeof seen === "object" && seen ? (seen as Record<string, number>) : {};
+    const last = Number(known[remote.deviceId] ?? 0);
+    localStorage.setItem(
+      OFFER_KEY,
+      JSON.stringify({ ...known, [remote.deviceId]: remote.updatedAt })
     );
-    const r = rows[0];
-    if (!r) return null;
-    const queue = JSON.parse(r.queue_json) as QueueItem[];
-    if (!Array.isArray(queue) || queue.length === 0) return null;
-    return {
-      deviceId: r.device_id,
-      deviceName: r.device_name || "Device",
-      mode: r.mode === "discovery" ? "discovery" : "normal",
-      playlistId: r.playlist_id,
-      queue,
-      queueIndex: Math.min(Math.max(0, r.queue_index), queue.length - 1),
-      positionMs: r.position_ms,
-      filters: r.filters_json ? (JSON.parse(r.filters_json) as string[]) : [],
-      seeds: r.seeds_json ? (JSON.parse(r.seeds_json) as string[]) : [],
-      updatedAt: r.updated_at,
-    };
-  } catch (e) {
-    console.warn("[resonance] uzak kuyruk okunamadı:", e);
-    return null;
+    return remote.updatedAt - last > OFFER_GAP_MS;
+  } catch {
+    return true; // depo okunamazsa yine de sor
   }
 }
 
@@ -172,13 +148,19 @@ export async function listRemoteQueues(): Promise<RemoteQueue[]> {
         filters_json: string | null;
         seeds_json: string | null;
         updated_at: number;
+        np_track: string | null;
+        np_position: number | null;
       }[]
     >(
-      `SELECT device_id, device_name, mode, playlist_id, queue_json, queue_index,
-              position_ms, filters_json, seeds_json, updated_at
-         FROM device_queue
-        WHERE deleted = 0 AND device_id <> $1 AND queue_json <> ''
-        ORDER BY updated_at DESC`,
+      `SELECT q.device_id, q.device_name, q.mode, q.playlist_id, q.queue_json,
+              q.queue_index, q.position_ms, q.filters_json, q.seeds_json,
+              MAX(q.updated_at, COALESCE(n.updated_at, 0)) AS updated_at,
+              n.track_id AS np_track, n.position_ms AS np_position
+         FROM device_queue q
+         LEFT JOIN now_playing n ON n.device_id = q.device_id AND n.deleted = 0
+              AND n.updated_at >= q.updated_at
+        WHERE q.deleted = 0 AND q.device_id <> $1 AND q.queue_json <> ''
+        ORDER BY 10 DESC`,
       [getDeviceId()]
     );
     const out: RemoteQueue[] = [];
@@ -197,14 +179,16 @@ export async function listRemoteQueues(): Promise<RemoteQueue[]> {
         const queue = JSON.parse(r.queue_json) as QueueItem[];
         if (!Array.isArray(queue) || queue.length === 0) continue;
         seenNames.add(name);
+        const queueIndex = Math.min(Math.max(0, r.queue_index), queue.length - 1);
+        const live = r.np_track === queue[queueIndex].id ? r.np_position : null;
         out.push({
           deviceId: r.device_id,
           deviceName: r.device_name || "Device",
           mode: r.mode === "discovery" ? "discovery" : "normal",
           playlistId: r.playlist_id,
           queue,
-          queueIndex: Math.min(Math.max(0, r.queue_index), queue.length - 1),
-          positionMs: r.position_ms,
+          queueIndex,
+          positionMs: live ?? r.position_ms,
           filters: r.filters_json ? (JSON.parse(r.filters_json) as string[]) : [],
           seeds: r.seeds_json ? (JSON.parse(r.seeds_json) as string[]) : [],
           updatedAt: r.updated_at,
@@ -220,13 +204,15 @@ export async function listRemoteQueues(): Promise<RemoteQueue[]> {
   }
 }
 
-/** Bu cihazın son yazdığı kuyruk zamanı (hangisi daha yeni karşılaştırması). */
+/** Bu cihazda en son ne zaman çalındı (hangisi daha yeni karşılaştırması). */
 export async function localQueueUpdatedAt(): Promise<number> {
   if (!isTauri()) return 0;
   try {
     const db = await getDb();
     const rows = await db.select<{ updated_at: number }[]>(
-      `SELECT updated_at FROM device_queue WHERE device_id = $1`,
+      `SELECT MAX(q.updated_at, COALESCE(n.updated_at, 0)) AS updated_at
+         FROM device_queue q LEFT JOIN now_playing n ON n.device_id = q.device_id
+        WHERE q.device_id = $1`,
       [getDeviceId()]
     );
     return rows[0]?.updated_at ?? 0;
