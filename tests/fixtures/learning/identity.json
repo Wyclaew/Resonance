@@ -546,6 +546,57 @@
    }
   },
   {
+   "name": "Halo / Beyoncé",
+   "op": "identity",
+   "input": {
+    "title": "Halo",
+    "artist": "Beyoncé",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "beyoncé",
+    "effectiveArtist": "Beyoncé",
+    "tasteArtist": "beyoncé",
+    "songCore": "halo",
+    "normKey": "halobeyonce",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Halo / Beyoncé",
+   "op": "identity",
+   "input": {
+    "title": "Halo",
+    "artist": "Beyoncé",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "beyoncé",
+    "effectiveArtist": "Beyoncé",
+    "tasteArtist": "beyoncé",
+    "songCore": "halo",
+    "normKey": "halobeyonc",
+    "likelySong": true
+   }
+  },
+  {
+   "name": "Imagine / ＩＭＡＧＩＮＥ",
+   "op": "identity",
+   "input": {
+    "title": "Imagine",
+    "artist": "ＩＭＡＧＩＮＥ",
+    "durationMs": 200000
+   },
+   "expected": {
+    "artistKey": "imagine",
+    "effectiveArtist": "ＩＭＡＧＩＮＥ",
+    "tasteArtist": "imagine",
+    "songCore": "imagine",
+    "normKey": "imagine",
+    "likelySong": true
+   }
+  },
+  {
    "name": "ﬁne line / Ｆｕｌｌ Ｗｉｄｔｈ",
    "op": "identity",
    "input": {
