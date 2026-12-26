@@ -61,7 +61,7 @@ export async function setArtistPref(artist: string, weight: number): Promise<voi
     if (weight === PREF_NORMAL) {
       // Varsayılana dönüş — satırı tombstone'la (senkronda da varsayılana dönsün).
       await db.execute(
-        `UPDATE artist_prefs SET deleted = 1, weight = 1, updated_at = $1 WHERE artist = $2`,
+        `UPDATE artist_prefs SET deleted = 1, weight = 1, updated_at = MAX($1, updated_at + 1) WHERE artist = $2`,
         [now, key]
       );
       cache.delete(key);
@@ -71,7 +71,7 @@ export async function setArtistPref(artist: string, weight: number): Promise<voi
          VALUES ($1, $2, $3, $3, 0, $4)
          ON CONFLICT(artist) DO UPDATE SET
            weight = excluded.weight, deleted = 0,
-           updated_at = excluded.updated_at, device_id = excluded.device_id`,
+           updated_at = MAX(excluded.updated_at, artist_prefs.updated_at + 1), device_id = excluded.device_id`,
         [key, weight, now, getDeviceId()]
       );
       cache.set(key, weight);

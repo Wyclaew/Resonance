@@ -418,6 +418,37 @@ async function applyRow(spec: TableSpec, row: Record<string, unknown>): Promise<
   return (res?.rowsAffected ?? 1) > 0;
 }
 
+/**
+ * ⭐ SİLME, DÜZENLEMEYE YENİLMEZ (liste üyeliği). Satırın tamamı tek damga
+ * taşıdığı için, şarkı bir cihazda silindikten SONRA başka bir cihazda yalnız
+ * sırası değişse bile son-yazan-kazanır satırı canlı hâliyle geri getiriyordu.
+ * Ayrım `added_at`te: gerçek yeniden ekleme onu silmenin ilerisine taşır,
+ * düzenleme taşımaz. Kazanan silme yeni damga alır ki bulut da kabul etsin.
+ * @returns satır burada çözüldü mü (true → normal birleştirme yapılmaz)
+ */
+async function keepRemoval(row: Record<string, unknown>): Promise<boolean> {
+  const db = await getDb();
+  const at = Number(row.updated_at ?? 0);
+  const stamp = Math.max(Date.now(), at + 1);
+  const key = [row.playlist_id, row.track_id];
+  const res = row.deleted
+    ? await db.execute(
+        `UPDATE playlist_tracks SET deleted = 1, updated_at = MAX($1, updated_at + 1)
+          WHERE playlist_id = $2 AND track_id = $3 AND deleted = 0
+            AND updated_at > $4 AND added_at <= $4`,
+        [stamp, ...key, at]
+      )
+    : await db.execute(
+        `UPDATE playlist_tracks SET updated_at = $1
+          WHERE playlist_id = $2 AND track_id = $3 AND deleted = 1
+            AND updated_at < $4 AND updated_at >= $5`,
+        [stamp, ...key, at, Number(row.added_at ?? 0)]
+      );
+  if ((res?.rowsAffected ?? 0) === 0) return false;
+  notifyLocalChange(); // silme buluta yeniden yazılsın
+  return true;
+}
+
 function valuesFor(spec: TableSpec, row: Record<string, unknown>): unknown[] {
   return spec.cols.map((c) => {
     const v = row[c];
@@ -583,7 +614,8 @@ async function pullTable(spec: TableSpec, userId: string): Promise<number> {
         // Beyaz liste dışı satırı yerele YAZMA (bulutta eski bir sürümden
         // kalmış olabilir); damga yine ilerlesin, yoksa takılırdı.
         if (!(spec.pullKeep && !spec.pullKeep(row))) {
-          if (await applyRow(spec, row)) applied++;
+          if (spec.name === "playlist_tracks" && (await keepRemoval(row))) applied++;
+          else if (await applyRow(spec, row)) applied++;
         }
       } catch (e) {
         // Satırın KİMLİĞİNİ de yaz: kimliksiz hata ayıklanamıyor (mobilde
@@ -900,6 +932,7 @@ async function runSync(req: SyncRequest): Promise<void> {
   try {
     let pushed = 0;
     let pulled = 0;
+    const changed = new Set<string>();
     const errors: string[] = [];
 
     // ⭐ TABLO BAŞINA HATA YALITIMI. Eskiden döngü doğrudan `await` ediyordu:
@@ -951,7 +984,9 @@ async function runSync(req: SyncRequest): Promise<void> {
     const doPull = async () => {
       for (const spec of TABLES) {
         if (tables && !tables.has(spec.name)) continue;
-        pulled += await guard(spec, "pull", () => pullTable(spec, uid));
+        const n = await guard(spec, "pull", () => pullTable(spec, uid));
+        pulled += n;
+        if (n > 0) changed.add(spec.name);
       }
     };
 
@@ -988,7 +1023,7 @@ async function runSync(req: SyncRequest): Promise<void> {
       pulled,
       lastError: errors.length > 0 ? describeSyncError(errors) : null,
     });
-    if (pulled > 0) notifyRemoteApplied();
+    if (changed.size > 0) notifyRemoteApplied(changed);
     if (errors.length > 0) scheduleRetry(errors);
     else retryAttempt = 0;
   } catch (e) {
@@ -1075,14 +1110,17 @@ const LOCAL_PUSH_DELAY_MS = 8000;
 let changeAt = 0;
 
 // Uzaktan veri geldiğinde UI'ın kendini tazelemesi için (playlist listesi vb.).
-const remoteListeners = new Set<() => void>();
-export function onRemoteApplied(fn: () => void): () => void {
+// Değişen tabloları da alır: başka bir cihaz çalarken 15 saniyede bir gelen
+// konum satırı bütün listeleri yeniden okutmasın.
+type RemoteListener = (tables: ReadonlySet<string>) => void;
+const remoteListeners = new Set<RemoteListener>();
+export function onRemoteApplied(fn: RemoteListener): () => void {
   remoteListeners.add(fn);
   return () => remoteListeners.delete(fn);
 }
-function notifyRemoteApplied() {
+function notifyRemoteApplied(tables: ReadonlySet<string>) {
   bumpTasteEpoch(); // başka cihazın oyu/dinlemesi geldi
-  for (const fn of remoteListeners) fn();
+  for (const fn of remoteListeners) fn(tables);
 }
 
 // Uzaktan değişiklik bildirimi geldi → yalnız PULL (bizim push'umuz zaten
@@ -1110,9 +1148,17 @@ let channel: RealtimeChannel | null = null;
 let periodic: ReturnType<typeof setInterval> | null = null;
 let started = false;
 
-/** Oturum açıkken canlı senkronu başlatır (realtime + periyodik + odak). */
+/**
+ * Oturum açıkken canlı senkronu başlatır (realtime + periyodik + odak).
+ * Oturum tazelenince de çağrılır: çevrimdışıyken jetonu dolan istemci oturum
+ * vermez; ağ dönünce senkron buradan başlar ya da kaldığı yerden sürer.
+ */
 export async function startSync(): Promise<void> {
-  if (!isTauri() || !isSyncConfigured() || started) return;
+  if (!isTauri() || !isSyncConfigured()) return;
+  if (started) {
+    if (state.status === "off") await syncNow();
+    return;
+  }
   started = true; // await'ten ÖNCE: oturum olayları art arda gelebiliyor
   let userId: string | null = null;
   try {

@@ -13,6 +13,9 @@ import { notifyLocalChange } from "./sync/engine";
 //    "böyle bir satır hiç olmadı" gibi görünür → silinen satır geri gelir.
 //  • Bu yüzden HER OKUMA `deleted = 0` filtrelemek ZORUNDA.
 //  • Yazımdan sonra `notifyLocalChange()` → senkron debounce'lu tetiklenir.
+//  • Var olan satırda damga GERİ GİTMEZ: `MAX(şimdi, updated_at + 1)`. Satırı
+//    saati ileri bir cihaz yazdıysa düz `şimdi` ondan eski kalır, bulut değişikliği
+//    yok sayar ve sonraki pull onu geri alırdı.
 
 /**
  * Liste başına en fazla 4 kapak (mozaik için). Tek sorguda: listedeki ilk
@@ -46,7 +49,7 @@ export async function playlistCovers(): Promise<Record<string, string[]>> {
 export async function setPlaylistFolder(id: string, folder: string): Promise<void> {
   const db = await getDb();
   await db.execute(
-    `UPDATE playlists SET folder = $1, updated_at = $2 WHERE id = $3`,
+    `UPDATE playlists SET folder = $1, updated_at = MAX($2, updated_at + 1) WHERE id = $3`,
     [folder.trim() || null, Date.now(), id]
   );
   notifyLocalChange();
@@ -131,7 +134,7 @@ export async function createPlaylist(
 export async function renamePlaylist(id: string, name: string): Promise<void> {
   const db = await getDb();
   await db.execute(
-    `UPDATE playlists SET name = $1, updated_at = $2 WHERE id = $3`,
+    `UPDATE playlists SET name = $1, updated_at = MAX($2, updated_at + 1) WHERE id = $3`,
     [name.trim() || t("playlist.untitled"), Date.now(), id]
   );
   notifyLocalChange();
@@ -146,11 +149,11 @@ export async function deletePlaylist(id: string): Promise<void> {
   const db = await getDb();
   const now = Date.now();
   await db.execute(
-    `UPDATE playlists SET deleted = 1, updated_at = $1 WHERE id = $2`,
+    `UPDATE playlists SET deleted = 1, updated_at = MAX($1, updated_at + 1) WHERE id = $2`,
     [now, id]
   );
   await db.execute(
-    `UPDATE playlist_tracks SET deleted = 1, updated_at = $1 WHERE playlist_id = $2 AND deleted = 0`,
+    `UPDATE playlist_tracks SET deleted = 1, updated_at = MAX($1, updated_at + 1) WHERE playlist_id = $2 AND deleted = 0`,
     [now, id]
   );
   notifyLocalChange();
@@ -173,7 +176,7 @@ export async function ensureTrack(track: Track): Promise<void> {
        duration_ms = CASE WHEN excluded.duration_ms > 0
                           THEN excluded.duration_ms ELSE tracks.duration_ms END,
        thumbnail = COALESCE(excluded.thumbnail, tracks.thumbnail),
-       updated_at = excluded.updated_at
+       updated_at = MAX(excluded.updated_at, tracks.updated_at + 1)
      -- Yalnız GERÇEKTEN yeni bilgi varsa yaz: her çalışta damga ilerleyince
      -- parça boşuna senkronlanıyor, eksik bilgiyle gelen çağrı (ör. kuyruk
      -- öğesi) albümü siliyordu.
@@ -237,7 +240,8 @@ export async function addTrackToPlaylist(
      VALUES ($1, $2, $3, $4, $4, 0)
      ON CONFLICT(playlist_id, track_id) DO UPDATE SET
        deleted = 0, position = excluded.position,
-       added_at = excluded.added_at, updated_at = excluded.updated_at`,
+       added_at = MAX(excluded.added_at, playlist_tracks.updated_at + 1),
+       updated_at = MAX(excluded.updated_at, playlist_tracks.updated_at + 1)`,
     [playlistId, track.id, position, now]
   );
   notifyLocalChange();
@@ -296,7 +300,7 @@ export async function relinkTrack(
   try {
     const db = await getDb();
     await db.execute(
-      `UPDATE tracks SET source_id = $1, updated_at = $2 WHERE id = $3`,
+      `UPDATE tracks SET source_id = $1, updated_at = MAX($2, updated_at + 1) WHERE id = $3`,
       [newSourceId, Date.now(), trackId]
     );
     notifyLocalChange();
@@ -312,7 +316,7 @@ export async function removeTrackFromPlaylist(
 ): Promise<void> {
   const db = await getDb();
   await db.execute(
-    `UPDATE playlist_tracks SET deleted = 1, updated_at = $1
+    `UPDATE playlist_tracks SET deleted = 1, updated_at = MAX($1, updated_at + 1)
      WHERE playlist_id = $2 AND track_id = $3 AND deleted = 0`,
     [Date.now(), playlistId, trackId]
   );
@@ -324,7 +328,7 @@ export async function getPlaylist(id: string): Promise<Playlist | null> {
   return all.find((p) => p.id === id) ?? null;
 }
 
-// Listedeki parçalar — güncel oy (pt.vote) + decay'li karma (votes günlüğünden).
+// Listedeki parçalar — son oy yönü + decay'li karma (votes günlüğünden).
 export async function getPlaylistTracks(
   playlistId: string
 ): Promise<PlaylistTrack[]> {
@@ -341,12 +345,11 @@ export async function getPlaylistTracks(
       thumbnail: string | null;
       addedAt: number;
       position: number;
-      vote: number;
     }[]
   >(
     `SELECT t.id, t.source, t.source_id AS sourceId, t.title, t.artist, t.album,
             t.duration_ms AS durationMs, t.thumbnail, t.added_at AS addedAt,
-            pt.position, pt.vote
+            pt.position
      FROM playlist_tracks pt
      JOIN tracks t ON t.id = pt.track_id
      WHERE pt.playlist_id = $1 AND pt.deleted = 0
@@ -488,21 +491,16 @@ export async function voteTrack(
       now,
     ]
   );
-  // Son oy yönünü ipucu olarak sakla.
-  await db.execute(
-    // deleted = 0 ŞART: silinmiş üyeliğin damgası ilerlerse, silme kaydı başka
-    // cihazdaki yeniden eklemeyi ezer ya da silinen şarkı geri gelir.
-    `UPDATE playlist_tracks SET vote = $1, updated_at = $2
-     WHERE playlist_id = $3 AND track_id = $4 AND deleted = 0`,
-    [direction, now, playlistId, trackId]
-  );
+  // ⛔ Üyelik satırına (`playlist_tracks.vote`) YAZILMAZ: kimse okumuyordu, ama
+  // her oy satırın damgasını ilerletip başka cihazda silinmiş şarkıyı geri
+  // getiriyordu. Oy yalnız `votes` günlüğünde durur.
   notifyLocalChange();
 
   return { ok: true, cooldownRemainingMs: 60 * 60 * 1000 };
 }
 
-// Son oyu geri al (yanlış upvote/downvote düzeltme): en son vote kaydını sil,
-// pt.vote'u kalan son oya (yoksa 0) döndür. Silme cooldown'ı da kaldırır
+// Son oyu geri al (yanlış upvote/downvote düzeltme): en son vote kaydını sil.
+// Silme cooldown'ı da kaldırır
 // (MAX(created_at) küçülür), böylece kullanıcı hemen doğru oyu verebilir.
 export async function undoVote(
   playlistId: string,
@@ -522,21 +520,8 @@ export async function undoVote(
   const now = Date.now();
   // Tombstone (hard delete DEĞİL) → geri alma diğer cihaza da gider.
   await db.execute(
-    `UPDATE votes SET deleted = 1, updated_at = $1 WHERE id = $2`,
+    `UPDATE votes SET deleted = 1, updated_at = MAX($1, updated_at + 1) WHERE id = $2`,
     [now, id]
-  );
-  const last = await db.select<{ value: number }[]>(
-    `SELECT value FROM votes WHERE track_id = $1 AND deleted = 0
-     ORDER BY created_at DESC LIMIT 1`,
-    [trackId]
-  );
-  const v = last[0]?.value ?? 0;
-  await db.execute(
-    // deleted = 0 ŞART: silinmiş üyeliğin damgası ilerlerse, silme kaydı başka
-    // cihazdaki yeniden eklemeyi ezer ya da silinen şarkı geri gelir.
-    `UPDATE playlist_tracks SET vote = $1, updated_at = $2
-     WHERE playlist_id = $3 AND track_id = $4 AND deleted = 0`,
-    [Math.sign(v), now, playlistId, trackId]
   );
   notifyLocalChange();
   return true;
@@ -551,7 +536,7 @@ export async function reorderPlaylist(
   const now = Date.now();
   for (let i = 0; i < orderedTrackIds.length; i++) {
     await db.execute(
-      `UPDATE playlist_tracks SET position = $1, updated_at = $2
+      `UPDATE playlist_tracks SET position = $1, updated_at = MAX($2, updated_at + 1)
        WHERE playlist_id = $3 AND track_id = $4 AND deleted = 0
          AND position <> $1`,
       [i, now, playlistId, orderedTrackIds[i]]

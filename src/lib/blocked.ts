@@ -52,7 +52,7 @@ export async function blockArtist(artist: string): Promise<void> {
       `INSERT INTO blocked_artists (artist, created_at, updated_at, deleted, device_id)
        VALUES ($1, $2, $2, 0, $3)
        ON CONFLICT(artist) DO UPDATE SET
-         deleted = 0, updated_at = excluded.updated_at, device_id = excluded.device_id`,
+         deleted = 0, updated_at = MAX(excluded.updated_at, blocked_artists.updated_at + 1), device_id = excluded.device_id`,
       [key, now, getDeviceId()]
     );
     cache.add(key);
@@ -69,7 +69,7 @@ export async function unblockArtist(artist: string): Promise<void> {
     const db = await getDb();
     // Tombstone — hard delete diğer cihazda engeli geri getirirdi.
     await db.execute(
-      `UPDATE blocked_artists SET deleted = 1, updated_at = $1 WHERE artist = $2`,
+      `UPDATE blocked_artists SET deleted = 1, updated_at = MAX($1, updated_at + 1) WHERE artist = $2`,
       [Date.now(), key]
     );
     cache.delete(key);

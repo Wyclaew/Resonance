@@ -122,7 +122,9 @@ export default function NowPlayingBar() {
     // ⛔ BUG'DI (v1.9.3): diğer cihazdan senkronla gelen oy, şarkı değişene
     // kadar görünmüyordu — kullanıcı "Mac'te verdiğim oy Windows'ta yok" dedi,
     // oy aslında gelmişti. Uzak veri uygulanınca yeniden oku.
-    return onRemoteApplied(load);
+    return onRemoteApplied((tables) => {
+      if (tables.has("votes")) load();
+    });
   }, [current?.id, playlistId]);
 
   // Mini oynatıcıdan (ya da başka bir yoldan) oy verilirse gösterge tazelensin.

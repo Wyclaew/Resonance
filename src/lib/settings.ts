@@ -28,7 +28,9 @@ export async function setSetting(key: string, value: string): Promise<void> {
     `INSERT INTO settings (key, value, updated_at, deleted, device_id)
      VALUES ($1, $2, $3, 0, $4)
      ON CONFLICT(key) DO UPDATE SET
-       value = excluded.value, updated_at = excluded.updated_at,
+       value = excluded.value,
+       -- Saati ileri cihazın yazdığı ayarın gerisinde kalmasın (bkz. playlists.ts).
+       updated_at = MAX(excluded.updated_at, settings.updated_at + 1),
        deleted = 0, device_id = excluded.device_id`,
     [key, value, Date.now(), getDeviceId()]
   );

@@ -66,18 +66,23 @@ export async function importBackup(json: string): Promise<ImportResult> {
        ON CONFLICT(id) DO UPDATE SET
          title=excluded.title, artist=excluded.artist, album=excluded.album,
          duration_ms=excluded.duration_ms, thumbnail=excluded.thumbnail,
-         updated_at=excluded.updated_at`,
+         updated_at=MAX(excluded.updated_at, tracks.updated_at + 1)
+       -- Yalnız adı boş (yer tutucu) parça tamamlanır: yedek, bugünkü bilgiden
+       -- eskidir ve onu ezmemeli.
+       WHERE tracks.title = '' AND excluded.title <> ''`,
       [
         asStr(t.id),
         asStr(t.source) || "youtube",
         asStr(t.source_id),
-        asStr(t.title) || "Bilinmeyen",
+        asStr(t.title),
         asStr(t.artist),
         t.album ?? null,
         asNum(t.duration_ms),
         t.thumbnail ?? null,
         asNum(t.added_at, now),
-        now,
+        // Adı boş parça yer tutucudur (damga 0): adı sonradan doldurulur ve
+        // buluttaki gerçek adı ezmez (bkz. placeholderRepair.ts).
+        asStr(t.title) ? now : 0,
       ]
     );
     res.tracks++;
@@ -96,7 +101,7 @@ export async function importBackup(json: string): Promise<ImportResult> {
          source=excluded.source, source_url=excluded.source_url,
          folder=COALESCE(excluded.folder, playlists.folder),
          style_json=COALESCE(excluded.style_json, playlists.style_json),
-         updated_at=excluded.updated_at, deleted=0`,
+         updated_at=MAX(excluded.updated_at, playlists.updated_at + 1), deleted=0`,
       [
         asStr(p.id),
         asStr(p.name) || t("backup.importedList"),
@@ -120,7 +125,12 @@ export async function importBackup(json: string): Promise<ImportResult> {
        VALUES ($1,$2,$3,$4,$5,$6,0)
        ON CONFLICT(playlist_id, track_id) DO UPDATE SET
          position=excluded.position, vote=excluded.vote,
-         updated_at=excluded.updated_at, deleted=0`,
+         -- Silinmiş üyelik diriltiliyorsa bu bir YENİDEN EKLEMEDİR (bkz.
+         -- engine.ts keepRemoval); yoksa silme diğer cihazdan geri gelirdi.
+         added_at=CASE WHEN playlist_tracks.deleted = 1
+                       THEN MAX(excluded.updated_at, playlist_tracks.updated_at + 1)
+                       ELSE playlist_tracks.added_at END,
+         updated_at=MAX(excluded.updated_at, playlist_tracks.updated_at + 1), deleted=0`,
       [
         asStr(pt.playlist_id),
         asStr(pt.track_id),
@@ -142,9 +152,12 @@ export async function importBackup(json: string): Promise<ImportResult> {
       [asStr(v.track_id), asNum(v.created_at), asNum(v.value)]
     );
     if ((dup[0]?.c ?? 0) > 0) continue;
-    await db.execute(
+    // Kendi `uid`si korunur: yeni uid verilseydi, buluttaki aslı da gelince aynı
+    // oy iki kez sayılırdı.
+    const r = await db.execute(
       `INSERT INTO votes (track_id, playlist_id, value, created_at, hour, dow, uid, device_id, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       ON CONFLICT(uid) DO NOTHING`,
       [
         asStr(v.track_id),
         v.playlist_id ?? null,
@@ -152,12 +165,12 @@ export async function importBackup(json: string): Promise<ImportResult> {
         asNum(v.created_at, now),
         asNum(v.hour),
         asNum(v.dow),
-        newUid(),
-        getDeviceId(),
+        v.uid ? asStr(v.uid) : newUid(),
+        v.device_id ?? getDeviceId(),
         now,
       ]
     );
-    res.votes++;
+    res.votes += r?.rowsAffected ?? 1;
   }
 
   // 5) Dinleme geçmişi: kendi `uid`si varsa onunla (yinelenen satır atlanır).

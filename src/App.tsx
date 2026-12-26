@@ -450,7 +450,10 @@ function MainApp() {
           // ⭐ Çıkış yapıp yeniden girince senkron BAŞLAMIYORDU (yalnız
           // açılışta başlıyordu). Olayın içinden supabase çağrısı kilitlenir
           // (kendi belgesi) → bir sonraki döngüye bırakılır.
-          if (event === "SIGNED_IN") {
+          // TOKEN_REFRESHED: çevrimdışı açılışta jetonun süresi dolmuşsa oturum
+          // ancak ağ dönünce gelir; yalnız SIGNED_IN beklenince senkron o
+          // oturum boyunca kapalı kalıyordu.
+          if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
             setTimeout(() => {
               void startSync();
               void startRemoteControl();
@@ -678,12 +681,16 @@ function MainApp() {
 
   useEffect(
     () =>
-      onRemoteApplied(() => {
-        void useLibraryStore.getState().refresh();
-        void usePlaylistStore.getState().refresh();
-        void loadPlaylistStyles(); // başka cihazda atanan liste tarzı
-        void useSettingsStore.getState().load(); // senkronlanan ayarlar (tema/dil/avatar…)
-        void offerRemoteQueue();
+      onRemoteApplied((tables) => {
+        const has = (...names: string[]) => names.some((n) => tables.has(n));
+        if (has("tracks")) void useLibraryStore.getState().refresh();
+        if (has("playlists", "playlist_tracks")) {
+          void usePlaylistStore.getState().refresh();
+          void loadPlaylistStyles(); // başka cihazda atanan liste tarzı
+        }
+        // senkronlanan ayarlar (tema/dil/avatar…)
+        if (has("settings")) void useSettingsStore.getState().load();
+        if (has("device_queue")) void offerRemoteQueue();
       }),
     []
   );
