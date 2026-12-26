@@ -5,7 +5,9 @@
 //
 // Yaptığı iş:
 //  • Menü çubuğunda (Windows'ta sistem tepsisinde) bir simge ve menü.
-//  • Simgeye SOL tık → mini oynatıcı paneli simgenin ALTINDA açılır/kapanır.
+//  • Windows: simgeye SOL tık → mini oynatıcı simgenin yanında açılır/kapanır.
+//  • macOS: yalnız logo durur; üstüne gelince/tıklayınca açılan oynatıcı
+//    `menubar/` modülündedir, burası yalnız olayları ona iletir.
 //  • Ana pencere kapatılınca uygulama ÇIKMAZ, yalnız gizlenir (lib.rs) —
 //    müzik çalmaya devam eder, dönüş yolu hep burada.
 //  • Menüde Çıkış var: tepsi simgesi olduğu için uygulama artık "görünmez
@@ -16,14 +18,21 @@
 // oynatıcı da aynı sözleşmeyi kullanıyor (src/lib/miniPlayer.ts).
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager,
+    tray::TrayIconBuilder,
+    AppHandle, Emitter,
+};
+#[cfg(not(target_os = "macos"))]
+use tauri::{
+    tray::{MouseButton, MouseButtonState, TrayIconEvent},
+    Manager,
 };
 
 pub const TRAY_ID: &str = "player";
 
 /// Mini panelin mantıksal boyu (src/lib/miniPlayer.ts ile aynı olmalı).
+#[cfg(not(target_os = "macos"))]
 const PANEL_W: f64 = 372.0;
+#[cfg(not(target_os = "macos"))]
 const PANEL_H: f64 = 152.0;
 
 #[derive(Clone, serde::Serialize)]
@@ -62,11 +71,17 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             "prev" => send(app, "prev"),
             "next" => send(app, "next"),
             "show" => send(app, "showMain"),
+            #[cfg(target_os = "macos")]
+            "panel" => crate::menubar::panel::toggle_pinned(app),
+            #[cfg(not(target_os = "macos"))]
             "panel" => toggle_panel(app, None),
             "quit" => app.exit(0),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
+            #[cfg(target_os = "macos")]
+            crate::menubar::panel::on_tray_event(tray.app_handle(), &event);
+            #[cfg(not(target_os = "macos"))]
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
@@ -96,10 +111,18 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         }
     }
     builder.build(app)?;
+    #[cfg(target_os = "macos")]
+    crate::menubar::panel::setup(app);
     Ok(())
 }
 
-/// Menü çubuğundaki metni günceller (macOS'ta simgenin yanında görünür).
+/// macOS'ta menü çubuğunda yalnız logo durur: metin yazılmaz. Çalan parçayı
+/// simgenin erişilebilir adı söyler (`menubar/panel.rs`).
+#[cfg(target_os = "macos")]
+pub fn set_title(_app: &AppHandle, _text: Option<String>) {}
+
+/// Tepsi metnini günceller.
+#[cfg(not(target_os = "macos"))]
 pub fn set_title(app: &AppHandle, text: Option<String>) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_title(text);
@@ -108,6 +131,7 @@ pub fn set_title(app: &AppHandle, text: Option<String>) {
 
 /// Mini paneli aç/kapat. `near` verilirse panel o noktanın altına konumlanır
 /// (menü çubuğu simgesinin altı).
+#[cfg(not(target_os = "macos"))]
 fn toggle_panel(app: &AppHandle, near: Option<tauri::PhysicalPosition<f64>>) {
     if let Some(win) = app.get_webview_window("mini") {
         let visible = win.is_visible().unwrap_or(false);
@@ -148,6 +172,7 @@ fn toggle_panel(app: &AppHandle, near: Option<tauri::PhysicalPosition<f64>>) {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn place(win: &tauri::WebviewWindow, near: Option<tauri::PhysicalPosition<f64>>) {
     let Some(p) = near else { return };
     let scale = win.scale_factor().unwrap_or(1.0);

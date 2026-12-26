@@ -9,6 +9,8 @@ mod features;
 mod levels;
 #[cfg(desktop)]
 mod media_controls;
+#[cfg(any(target_os = "macos", test))]
+mod menubar;
 mod spotify;
 mod native_dl;
 mod net_fetch;
@@ -523,6 +525,12 @@ pub fn run() {
             commands::toggle_mini_player,
             commands::focus_main_window,
             commands::set_tray_title,
+            #[cfg(target_os = "macos")]
+            menubar::panel::menubar_toggle,
+            #[cfg(target_os = "macos")]
+            menubar::panel::menubar_dismiss,
+            #[cfg(target_os = "macos")]
+            menubar::panel::menubar_phase,
             commands::check_app_update,
             commands::install_app_update,
             commands::app_update_info,

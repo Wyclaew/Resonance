@@ -11,6 +11,7 @@ import Onboarding from "./components/Onboarding";
 import WindowControls from "./components/WindowControls";
 import Toasts from "./components/Toasts";
 import MiniPlayer from "./components/MiniPlayer";
+import MenuBarPlayer from "./components/MenuBarPlayer";
 import { getDb, isTauri } from "./lib/db";
 import { onPlaceholders, onRemoteApplied, startSync, stopSync } from "./lib/sync/engine";
 import { loadPlaylistStyles } from "./lib/playlistProfile";
@@ -73,9 +74,11 @@ import { getTrackKarma } from "./lib/playlists";
 
 // ⭐ MİNİ PENCERE: aynı frontend `?mini=1` ile yüklenir ve TAMAMEN farklı
 // (küçük) bir arayüz render eder. Ayrı bir HTML girişi tutmaya gerek yok.
-const IS_MINI =
-  typeof window !== "undefined" &&
-  new URLSearchParams(window.location.search).has("mini");
+// `?mini=bar` macOS'taki menü çubuğu oynatıcısıdır (src-tauri/src/menubar).
+const MINI_KIND =
+  typeof window === "undefined"
+    ? null
+    : new URLSearchParams(window.location.search).get("mini");
 
 function CurrentView() {
   const view = useAppStore((s) => s.view);
@@ -191,8 +194,10 @@ async function emitMiniState(): Promise<void> {
   // Kısıtla: ses kaydıracı sürüklenirken saniyede onlarca kez tetikleniyor;
   // her olay TÜM webview'lere serileşip gidiyor. Son durum yine de gider
   // (kuyruğa alınan çağrı), sadece seyrekleşir.
+  // Ana pencere gizliyken (menü çubuğuna çekilmişken) WebKit sayaçları saniyeye
+  // yuvarlar: ertelenen yayın geç kalırdı, o yüzden hemen gönderilir.
   const now = Date.now();
-  if (now - miniEmitAt < 120) {
+  if (now - miniEmitAt < 120 && !document.hidden) {
     clearTimeout(miniEmitTimer);
     miniEmitTimer = setTimeout(() => void emitMiniState(), 140);
     return;
@@ -229,6 +234,8 @@ async function emitMiniState(): Promise<void> {
     status: p.status,
     volume: p.volume,
     muted: p.muted,
+    positionMs: p.positionMs,
+    durationMs: p.durationMs,
     nextTitle: nextItem?.title ?? "",
     nextArtist: nextItem?.artist ?? "",
     canVote: Boolean(c?.playlistId && c?.id),
@@ -272,7 +279,8 @@ export default function App() {
   // Mini pencere: ağır ana arayüzü hiç kurmadan küçük oynatıcıyı göster.
   // (Hook sırası bozulmasın diye tüm hook'lardan ÖNCE, ama App'in kendi
   // gövdesinde erken dönüş yapılamaz → ayrı bileşene ayrıldı.)
-  if (IS_MINI) return <MiniPlayer />;
+  if (MINI_KIND === "bar") return <MenuBarPlayer />;
+  if (MINI_KIND !== null) return <MiniPlayer />;
   return <MainApp />;
 }
 
@@ -528,12 +536,14 @@ function MainApp() {
   }, []);
 
   // Mini'ye durum iten efekt: bağımlılıklar mini'nin GÖSTERDİĞİ her alan.
-  // (Pozisyon burada YOK — o `playback-tick` ile saniyede 4 kez zaten gidiyor.)
+  // (Çalarken pozisyon burada YOK — `playback-tick` ile saniyede 4 kez gidiyor.
+  // Dururken motor boş olabilir ve tick taşımaz: sarma ancak böyle görünür.)
   const miniDeps = usePlayerStore((s) => {
     const n = s.queue[s.queueIndex + 1];
     return [
       s.current?.id,
       s.status,
+      s.status === "playing" ? "" : Math.round(s.positionMs),
       s.volume,
       s.muted,
       s.error,
@@ -550,6 +560,13 @@ function MainApp() {
     // ÖNCEKİ temayı gönderirdik. (Ölçüldü: ana pencere açık temaya geçti,
     // mini oynatıcı koyu kaldı.) rAF geri çağrısı aynı commit'in TÜM
     // efektlerinden sonra, boyamadan önce çalışır.
+    // ⚠️ Gizli pencerede rAF HİÇ çalışmaz: ana pencere kapalıyken şarkı
+    // kendiliğinden değişince menü çubuğu oynatıcısı eski parçada kalırdı.
+    // Mikro görev yine tüm efektlerden sonra koşar ve gizliyken yavaşlatılmaz.
+    if (document.hidden) {
+      queueMicrotask(() => void emitMiniState());
+      return;
+    }
     const id = requestAnimationFrame(() => void emitMiniState());
     return () => cancelAnimationFrame(id);
   }, [miniDeps, miniTheme, miniAccent, miniLang, look, powerSave, volumeBoost]);
