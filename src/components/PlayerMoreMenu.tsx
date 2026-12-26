@@ -3,6 +3,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ListMusic,
+  Ban,
+  CalendarOff,
   Moon,
   MonitorSmartphone,
   MoreHorizontal,
@@ -17,6 +19,9 @@ import { useAppStore } from "../store/useAppStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { toggleMiniPlayer } from "../lib/miniPlayer";
 import { isSyncConfigured } from "../lib/sync/config";
+import { blockInPlaylist, snoozeSong } from "../lib/recBlocks";
+import { isRealPlaylist } from "../lib/playlistProfile";
+import { useToastStore } from "../store/useToastStore";
 import { listHandoffTargets, type HandoffTarget } from "../lib/remote";
 
 type Page = "main" | "sleep" | "handoff";
@@ -43,6 +48,23 @@ export default function PlayerMoreMenu({ showQueue }: { showQueue: boolean }) {
   const remainingMin = useSleepRemaining(sleepEndsAt);
   const sleepActive = sleepEndsAt != null || afterTrack;
   const anyActive = lyricsOpen || (showQueue && queueOpen) || sleepActive;
+
+  const current = usePlayerStore((s) => s.current);
+  const listId = isRealPlaylist(current?.playlistId) ? current?.playlistId : null;
+
+  /** Çalan öneri için karar: kaydedilir, sıradakine geçilir, geri alınabilir. */
+  const dismiss = async (message: string, save: () => Promise<void>, undo: () => Promise<void>) => {
+    try {
+      await save();
+      usePlayerStore.getState().next();
+      useToastStore
+        .getState()
+        .show(message, "info", { label: t("player.undo"), fn: () => void undo() });
+    } catch (e) {
+      console.error("[resonance] öneri kararı kaydedilemedi:", e);
+      useToastStore.getState().show(t("rec.dismissFailed"), "error");
+    }
+  };
 
   const close = () => {
     setOpen(false);
@@ -131,6 +153,34 @@ export default function PlayerMoreMenu({ showQueue }: { showQueue: boolean }) {
                 },
                 { trailing: <ChevronRight size={14} className="text-faint" /> }
               )}
+            {current?.isRecommendation && (
+              <>
+                <div className="my-1 h-px bg-border" />
+                {listId &&
+                  item(
+                    <Ban size={15} />,
+                    t("rec.blockInList"),
+                    run(() =>
+                      void dismiss(
+                        t("rec.blockedInList", { title: current.title }),
+                        () => blockInPlaylist(listId, current),
+                        () => blockInPlaylist(listId, current, false)
+                      )
+                    )
+                  )}
+                {item(
+                  <CalendarOff size={15} />,
+                  t("rec.snooze"),
+                  run(() =>
+                    void dismiss(
+                      t("rec.snoozed", { title: current.title }),
+                      () => snoozeSong(current),
+                      () => snoozeSong(current, 0)
+                    )
+                  )
+                )}
+              </>
+            )}
           </>
         )}
         {page === "sleep" && (

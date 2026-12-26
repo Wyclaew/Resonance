@@ -722,6 +722,11 @@ const tr = {
   "rec.contextual": "{day} bu saatlerde {seed} seviyorsun",
   "rec.favorite": "{day} bu saatlerde sevdiğin bir parça",
   "rec.fromPlaylist": "{seed} listendeki sanatçılardan biri",
+  "rec.snooze": "30 gün önerme",
+  "rec.snoozed": "{title} 30 gün önerilmeyecek",
+  "rec.blockInList": "Bu listede önerme",
+  "rec.blockedInList": "{title} bu listede artık önerilmeyecek",
+  "rec.dismissFailed": "Kaydedilemedi, yeniden dene",
   "rec.starter": "Başlangıç seçkisi: dinledikçe sana göre şekillenir",
 
   // — Günler
@@ -1592,6 +1597,11 @@ const en: Record<TrKey, string> = {
   "rec.contextual": "You like {seed} around this time on {day}",
   "rec.favorite": "A track you love around this time on {day}",
   "rec.fromPlaylist": "One of the artists in your {seed} playlist",
+  "rec.snooze": "Don't suggest for 30 days",
+  "rec.snoozed": "{title} won't be suggested for 30 days",
+  "rec.blockInList": "Don't suggest in this list",
+  "rec.blockedInList": "{title} won't be suggested in this list",
+  "rec.dismissFailed": "Couldn't save, try again",
   "rec.starter": "Starter pick: it adapts as you listen",
 
   "day.0": "Sunday",
