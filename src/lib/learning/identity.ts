@@ -5,7 +5,7 @@
  * satırda yeniden işliyordu; telefonda arayüzü saniyelerce durduran asıl pay buydu.
  * Sonuç değişmez. Dolunca boşaltılır: sınırsız büyümesin.
  */
-const REMEMBER = 20_000;
+const REMEMBER = 40_000;
 function remembered(fn: (a: string, b: string) => string): (a: string, b: string) => string {
   const known = new Map<string, Map<string, string>>();
   let size = 0;

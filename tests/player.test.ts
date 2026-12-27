@@ -429,3 +429,36 @@ test("ağ yokken Keşfet diskteki şarkılardan kurulur, radyo denenmez", async 
   assert.equal(st().current!.uid, kept);
   st().setDiscoveryFilters([]);
 });
+
+test("kuyruk sonunda öneri beklenirken duraklatma ve yeni seçim geçerlidir", async () => {
+  giveListeningHistory();
+  let release = () => {};
+  const slow = () => new Promise((r) => (release = () => r([track("late1"), track("late2")])));
+  for (const act of ["pause", "pick"] as const) {
+    handlers.music_radio = slow;
+    st().playNow(track(1), [track(1)]);
+    await wait(400);
+    await finishTrack();
+    calls.length = 0;
+    if (act === "pause") st().pause();
+    else st().playNow(track(9), [track(9), track(8)]);
+    release();
+    await wait(1500);
+    assert.equal(st().current!.id, act === "pause" ? "youtube:v1" : "youtube:v9");
+    assert.equal(countCalls("play_track"), act === "pause" ? 0 : 1);
+  }
+});
+
+test("çevrimdışı Keşfet'e çift basış karışımı bir kez kurar", async () => {
+  giveListeningHistory();
+  net.onLine = false;
+  handlers.cache_files = () => [{ sourceId: "h0", bytes: 1 }];
+  handlers.is_cached = () => true;
+  calls.length = 0;
+  void st().startDiscovery({ force: true });
+  void st().startDiscovery({ force: true });
+  await wait(1000);
+  assert.equal(countCalls("cache_files"), 1);
+  assert.equal(countCalls("play_track"), 1);
+  assert.equal(st().discovering, false);
+});

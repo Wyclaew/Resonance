@@ -668,7 +668,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const before = get().status;
     // Ağ yokken hazır parti de çalınamaz (inmemiş olabilir) → diskten karışım.
     // Filtre türü garanti eder; diskteki şarkıların türü bilinmediği için orada yok.
+    // Bekleme başlamadan işaretlenir: ikinci basış aynı işi tekrar başlatmasın.
     const offline = isOffline();
+    set({ discovering: true });
     let recs = offline
       ? get().discoveryFilters.length === 0
         ? await offlineMix(TARGET_QUEUE_AHEAD, s.karmaHalfLifeDays).catch((e) => {
@@ -678,10 +680,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         : []
       : takePrewarm();
     if (offline && !recs?.length) {
+      set({ discovering: false });
       useToastStore.getState().show(t("common.offline"), "info");
       return;
     }
-    set({ discovering: true, status: "loading" });
+    set({ status: "loading" });
     try {
       if (!recs) {
         recs = await getRecommendations({

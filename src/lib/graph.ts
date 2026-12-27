@@ -50,6 +50,10 @@ let rowCount = 0;
  */
 const LARGE_GRAPH = 5_000;
 const LARGE_REFRESH_MS = 6 * 3_600_000;
+/** İlk okuma tek parça olursa telefonda arayüz donar: bu kadar satırda bir nefes al. */
+const ROWS_PER_SLICE = 2_000;
+const breathe = () => new Promise<void>((r) => setTimeout(r, 0));
+let reading: { version: number; done: Promise<void> } | null = null;
 
 /** Bir tohumdan tutulan en fazla komşu sayısı (okuma + budama sınırı). */
 const MAX_EDGES_PER_SEED = 60;
@@ -61,6 +65,15 @@ export async function loadGraph(): Promise<void> {
   if (loadedAt === written) return;
   if (rowCount >= LARGE_GRAPH && Date.now() - readAt < LARGE_REFRESH_MS) return;
   const version = written;
+  // Parçalı okuma sırasında gelen ikinci istek aynı işi baştan yapmasın.
+  if (reading?.version === version) return reading.done;
+  const mine = { version, done: readGraph(version) };
+  reading = mine;
+  await mine.done;
+  if (reading === mine) reading = null;
+}
+
+async function readGraph(version: number): Promise<void> {
   try {
     const db = await getDb();
     const rows = await db.select<
@@ -68,10 +81,14 @@ export async function loadGraph(): Promise<void> {
     >(
       `SELECT seed, neighbor, weight, sample_id FROM artist_edges`
     );
+    const edges: { a: string; b: string; weight: number }[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      if (i > 0 && i % ROWS_PER_SLICE === 0) await breathe();
+      const r = rows[i];
+      edges.push({ a: artistKey(r.seed), b: artistKey(r.neighbor), weight: r.weight });
+    }
     if (version < loadedAt) return; // bu arada daha yeni bir okuma bitti
-    similarity = buildArtistGraph(
-      rows.map((r) => ({ a: artistKey(r.seed), b: artistKey(r.neighbor), weight: r.weight }))
-    );
+    similarity = buildArtistGraph(edges);
     const next = new Map<string, Edge[]>();
     for (const r of rows) {
       if (!r.sample_id || r.weight < MIN_EDGE_WEIGHT) continue;
