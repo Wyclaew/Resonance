@@ -1,18 +1,20 @@
 // Geçmiş dinlemeyle ileri doğru sınama: her öneride model YALNIZ o ana kadarki
-// olayları görür. Yerel veritabanını salt okur açar, yalnız toplu sayı basar.
+// olayları görür. Salt okur, yalnız toplu sayı basar.
 //
-//   node scripts/taste/run.mjs evaluate [veritabanı yolu]
+//   node scripts/taste/run.mjs evaluate <veritabanı kopyası>
+//
+// Uygulama açıkken canlı dosyayı kilitlememek için KOPYA verin:
+//   sqlite3 "file:<canlı>?mode=ro" ".backup kopya.db"
 import { DatabaseSync } from "node:sqlite";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import {
-  artistKey, artistPrior, artistRank, buildGeneralSignals, buildNeighborMap, DAY_MS, isComplete,
-  isStyledIsolated, listenRatio, listenSignal, RANK_WEIGHTS, tasteArtist, type MemberRow, type PlayRow, type VoteRow,
+  artistKey, buildArtistGraph, buildGeneralSignals, buildRanker, DAY_MS, isComplete, isStyledIsolated,
+  listenSignal, tasteArtist, type MemberRow, type PlayRow, type VoteRow,
 } from "../../src/lib/learning";
 import { PLAY_ROWS_SQL } from "../../src/lib/tasteCore";
-import { legacyAcceptance, legacyRank } from "./legacy";
+import { legacyNeighbors, legacyRanker } from "./legacy";
 
-const path = process.argv[2] ?? join(homedir(), "Library/Application Support/com.resonance.app/resonance.db");
+const path = process.argv[2];
+if (!path) throw new Error("veritabanı kopyasının yolunu verin");
 const db = new DatabaseSync(path, { readOnly: true });
 const all = <T,>(sql: string) => db.prepare(sql).all() as unknown as T[];
 
@@ -26,64 +28,61 @@ const members: MemberRow[] = all<{ title: string; artist: string; added_at: numb
   `SELECT t.title, t.artist, pt.added_at, p.style_json FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
      JOIN playlists p ON p.id = pt.playlist_id WHERE pt.deleted = 0 AND p.deleted = 0 ORDER BY pt.added_at`
 ).map((m) => ({ title: m.title, artist: m.artist, added_at: m.added_at, isolated: isStyledIsolated(m.style_json) }));
-// KIMLIK=kanal: sanatçı kimliği yalnız kanal adı olsaydı?
-if (process.env.KIMLIK === "kanal") for (const r of [...plays, ...votes, ...members]) r.title = "";
-const moved = plays.filter((p) => tasteArtist(p.title, p.artist) !== artistKey(p.artist)).length;
-console.log(`kimliği başlıktan gelen dinleme: ${moved} / ${plays.length}`);
-const neighbors = buildNeighborMap(
-  all<{ seed: string; neighbor: string; weight: number }>("SELECT seed, neighbor, weight FROM artist_edges").map(
-    (e) => ({ a: artistKey(e.seed), b: artistKey(e.neighbor), weight: e.weight })));
 
-interface Case { session: string; done: number; fresh: boolean; legacy: number; now: number; f: number[] }
-const cases: Case[] = [];
-const accepted = new Map<string, { at: number; r: number }[]>();
-const sessions = new Map<string, { at: number; id: string }>();
-const from = Math.floor(plays.length * 0.35);
+// ⚠️ GELECEK SIZINTISI: komşuluk tablosu yalnız SON hâlini tutar; sonradan sevilen
+// sanatçının bağları bugün daha sıktır. rowid ilk eklenme sırasıdır ve bir kez
+// görülen bağın updated_at'i tam ekleme anıdır → o günkü tablo geri kurulur.
+// Sonradan yeniden görülmüş bağın o günkü ağırlığı bilinmez: 1 sayılır.
+const edges = all<{ seed: string; neighbor: string; weight: number; at: number }>(
+  "SELECT seed, neighbor, weight, updated_at AS at FROM artist_edges ORDER BY rowid"
+).map((e) => ({ a: artistKey(e.seed), b: artistKey(e.neighbor), weight: e.weight, at: e.at, born: 0 }));
+for (let i = edges.length - 1, m = Infinity; i >= 0; i--) edges[i].born = m = Math.min(m, edges[i].at);
 const count = <T,>(a: T[], at: (x: T) => number, t: number) => {
   let lo = 0, hi = a.length;
   while (lo < hi) { const m = (lo + hi) >> 1; if (at(a[m]) < t) lo = m + 1; else hi = m; }
   return lo;
 };
-const logit = (p: number) => Math.log(p / (1 - p));
-let cached: { at: number; key: string; s: ReturnType<typeof buildGeneralSignals> } | null = null;
+/** GRAF=gun: tablo günde bir tazelenir · GRAF=an (varsayılan): her öneri partisinde. */
+const daily = process.env.GRAF === "gun";
+let graph = { size: -1, day: -1, now: buildArtistGraph([]), old: legacyNeighbors([]) };
+function graphAt(t: number) {
+  const day = Math.floor(t / DAY_MS);
+  const until = daily ? day * DAY_MS : t;
+  const size = count(edges, (e) => e.born, until);
+  if (size === graph.size && day === graph.day) return graph;
+  const past = edges.slice(0, size).map((e) => ({ ...e, weight: e.at < until ? e.weight : 1 }));
+  return (graph = { size, day, now: buildArtistGraph(past), old: legacyNeighbors(past) });
+}
+
+interface Case { at: number; session: string; done: boolean; fresh: boolean; filtered: boolean; old: number; now: number }
+const cases: Case[] = [];
+const sessions = new Map<string, { at: number; id: string }>();
+const from = Math.floor(plays.length * 0.35);
+let batch: { at: number; key: string; old: (a: string) => number; now: (a: string) => number; known: (a: string) => boolean } | null = null;
 plays.forEach((p, i) => {
-  const a = tasteArtist(p.title, p.artist);
   const last = sessions.get(p.device);
   const session = last && p.played_at - last.at < 45 * 60_000 ? last.id : `${p.device}|${p.played_at}`;
   sessions.set(p.device, { at: p.played_at, id: session });
-  const rec = Number(p.is_rec ?? p.was_rec) === 1;
-  const ratio = listenRatio(p.ms_played, p.duration_ms);
   const done = isComplete(p.ms_played, p.duration_ms);
-  if (i >= from && rec && (done || listenSignal(p.ms_played, p.duration_ms) < 0)) {
-    // Uygulamadaki gibi sinyaller öneri partisi başına kurulur: en çok 10 dk eski.
-    const key = `${p.hour}|${p.dow}`;
-    if (!cached || cached.key !== key || p.played_at - cached.at > 10 * 60_000) {
-      cached = { at: p.played_at, key, s: buildGeneralSignals({
-        now: p.played_at, hour: p.hour, dow: p.dow, halfLifeDays: 30,
-        votes: votes.slice(0, count(votes, (v) => v.created_at, p.played_at)),
-        members: members.slice(0, count(members, (m) => m.added_at, p.played_at)),
-        plays: plays.slice(0, i) }) };
-    }
-    const s = cached.s;
-    const e = s.evidence.get(a);
-    const acc = (accepted.get(a) ?? []).filter((x) => p.played_at - x.at < 120 * DAY_MS).map((x) => x.r);
-    const prior = artistPrior(a, s, neighbors);
-    const rate = ((e?.completes ?? 0) + 4 * prior) / ((e?.plays ?? 0) + 4);
-    cases.push({ session, done: +done, fresh: !e || e.plays === 0,
-      legacy: legacyRank(e, s.affinity.get(a) ?? 0, legacyAcceptance(acc), s.baseRate),
-      now: artistRank(a, s, neighbors),
-      f: [logit(rate), Math.tanh(s.affinity.get(a) ?? 0), Math.log1p(e?.recent ?? 0), +(!e || e.plays === 0)] });
+  if (i < from || Number(p.is_rec ?? p.was_rec) !== 1 || (!done && listenSignal(p.ms_played, p.duration_ms) >= 0)) return;
+  // Uygulamadaki gibi sinyaller öneri partisi başına kurulur: en çok 10 dk eski.
+  const key = `${p.hour}|${p.dow}`;
+  if (!batch || batch.key !== key || p.played_at - batch.at > 10 * 60_000) {
+    const s = buildGeneralSignals({
+      now: p.played_at, hour: p.hour, dow: p.dow, halfLifeDays: 30, plays: plays.slice(0, i),
+      votes: votes.slice(0, count(votes, (v) => v.created_at, p.played_at)),
+      members: members.slice(0, count(members, (m) => m.added_at, p.played_at)),
+    });
+    const g = graphAt(p.played_at);
+    batch = { at: p.played_at, key, old: legacyRanker(s, g.old), now: buildRanker(s, g.now).rank,
+      known: (a) => (s.evidence.get(a)?.plays ?? 0) > 0 };
   }
-  if (rec && !(ratio < 0.4 && isStyledIsolated(p.style_json))) {
-    const l = accepted.get(a) ?? []; l.push({ at: p.played_at, r: ratio }); accepted.set(a, l);
-  }
+  const a = tasteArtist(p.title, p.artist);
+  cases.push({ at: p.played_at, session, done, fresh: !batch.known(a), filtered: p.context === "filter", old: batch.old(a), now: batch.now(a) });
 });
 
 // ── Oturum içi ayırt etme: aynı oturumda tamamlanan, geçilenden yüksek mi? ──
 type Score = (c: Case) => number;
-const groups = new Map<string, Case[]>();
-for (const c of cases) groups.set(c.session, [...(groups.get(c.session) ?? []), c]);
-const mixed = [...groups.values()].filter((g) => g.some((c) => c.done) && g.some((c) => !c.done));
 const pairs = (g: Case[], score: Score) => {
   let win = 0, n = 0;
   for (const x of g) if (x.done) for (const y of g) if (!y.done) { n++; const d = score(x) - score(y); win += d > 1e-12 ? 1 : d < -1e-12 ? 0 : 0.5; }
@@ -91,38 +90,33 @@ const pairs = (g: Case[], score: Score) => {
 };
 let r = 12345;
 const rand = () => ((r = (Math.imul(r, 1103515245) + 12345) >>> 0) / 4294967296);
-function compare(name: string, pick: (c: Case) => boolean, a: Score, b: Score) {
-  const gs = mixed.map((g) => g.filter(pick)).filter((g) => g.some((c) => c.done) && g.some((c) => !c.done));
-  const pa = gs.map((g) => pairs(g, a)), pb = gs.map((g) => pairs(g, b));
+function compare(name: string, set: Case[]) {
+  const by = new Map<string, Case[]>();
+  for (const c of set) by.set(c.session, [...(by.get(c.session) ?? []), c]);
+  const gs = [...by.values()].filter((g) => g.some((c) => c.done) && g.some((c) => !c.done));
+  const pa = gs.map((g) => pairs(g, (c) => c.old)), pb = gs.map((g) => pairs(g, (c) => c.now));
   const auc = (ps: number[][]) => ps.reduce((s, p) => s + p[0], 0) / ps.reduce((s, p) => s + p[1], 0);
-  const boot: number[] = [];
-  for (let k = 0; k < 2000; k++) {
+  const boot = Array.from({ length: 2000 }, () => {
     let d = 0, n = 0;
     for (let j = 0; j < gs.length; j++) { const q = Math.floor(rand() * gs.length); d += pb[q][0] - pa[q][0]; n += pa[q][1]; }
-    boot.push(d / n);
-  }
-  boot.sort((x, y) => x - y);
+    return d / n;
+  }).sort((x, y) => x - y);
   const f = (v: number) => (v >= 0 ? "+" : "") + v.toFixed(3);
-  console.log(`${name.padEnd(26)} ${auc(pa).toFixed(3)} → ${auc(pb).toFixed(3)}  fark ${f(auc(pb) - auc(pa))} [${f(boot[50])}, ${f(boot[1949])}]  (${gs.length} oturum, ${pa.reduce((s, p) => s + p[1], 0)} çift)`);
+  console.log(`  ${name.padEnd(18)} ${auc(pa).toFixed(3)} → ${auc(pb).toFixed(3)}  fark ${f(auc(pb) - auc(pa))} [${f(boot[50])}, ${f(boot[1949])}]  (${gs.length} oturum)`);
 }
-console.log(`${cases.length} öneri, ${cases.filter((c) => !c.done).length} geçilen, ${cases.filter((c) => c.fresh).length} yeni sanatçı`);
-const legacy: Score = (c) => c.legacy, now: Score = (c) => c.now;
-compare("tümü", () => true, legacy, now);
-compare("yeni sanatçı", (c) => c.fresh, legacy, now);
-compare("tanınan sanatçı", (c) => !c.fresh, legacy, now);
-const W = RANK_WEIGHTS;
-for (const [k, j] of [["rate", 0], ["affinity", 1], ["recent", 2], ["unheard", 3]] as const)
-  compare(`− ${k}`, () => true, now, (c) => c.now - W[k] * c.f[j]);
-
-// Katsayılar bu geçmişte ne çıkardı? (düzenlileştirilmiş lojistik, bilgi amaçlı)
-const w = [0, 0, 0, 0, 0];
-for (let it = 0; it < 4000; it++) {
-  const g = [0, 0, 0, 0, 0];
-  for (const c of cases) {
-    const z = c.f.reduce((s, v, j) => s + v * w[j], w[4]);
-    const e = 1 / (1 + Math.exp(-z)) - c.done;
-    c.f.forEach((v, j) => (g[j] += e * v)); g[4] += e;
-  }
-  for (let j = 0; j < 5; j++) w[j] -= 0.5 * (g[j] / cases.length + (j < 4 ? 0.001 * w[j] : 0));
+// Oturum bölünmez: ilk %60 ayar, son %40 sınav.
+const start = new Map<string, number>();
+for (const c of cases) if (!start.has(c.session)) start.set(c.session, c.at);
+const order = [...start].sort((a, b) => a[1] - b[1]);
+const sizes = new Map<string, number>();
+for (const c of cases) sizes.set(c.session, (sizes.get(c.session) ?? 0) + 1);
+let seen = 0, cut = Infinity;
+for (const [id, at] of order) if ((seen += sizes.get(id)!) >= 0.6 * cases.length) { cut = at; break; }
+for (const [name, set] of [["AYAR (ilk %60)", cases.filter((c) => start.get(c.session)! < cut)], ["SINAV (son %40)", cases.filter((c) => start.get(c.session)! >= cut)]] as const) {
+  console.log(`${name}: ${set.length} öneri, ${set.filter((c) => !c.done).length} geçilen · sürüm 2 → bugünkü`);
+  compare("hepsi", set);
+  compare("yeni sanatçı", set.filter((c) => c.fresh));
+  compare("tanınan sanatçı", set.filter((c) => !c.fresh));
+  compare("genel", set.filter((c) => !c.filtered));
+  compare("filtreli Keşfet", set.filter((c) => c.filtered));
 }
-console.log("uydurulan katsayılar  rate, affinity, recent, unheard:", w.slice(0, 4).map((v) => v.toFixed(2)).join("  "));

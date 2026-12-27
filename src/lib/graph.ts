@@ -1,7 +1,7 @@
 import type { Track } from "../types";
 import { getDb, isTauri } from "./db";
 import { isBlocked } from "./blocked";
-import { artistKey, buildNeighborMap, effectiveArtist, type NeighborMap } from "./learning";
+import { artistKey, buildArtistGraph, effectiveArtist, type ArtistGraph } from "./learning";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SANATÇI KOMŞULUK GRAFİĞİ — "X radyosunda Y çıkıyor"
@@ -31,21 +31,25 @@ import { artistKey, buildNeighborMap, effectiveArtist, type NeighborMap } from "
 type Edge = { neighbor: string; weight: number; sampleId: string };
 
 let graph = new Map<string, Edge[]>();
-/** Sıralama için: iki yönlü, kimlikle anahtarlı komşular (learning/rank.ts). */
-let neighbors: NeighborMap = new Map();
-export function neighborMap(): NeighborMap {
-  return neighbors;
+/** Sıralama için: kimlikle anahtarlı sanatçı benzerliği (learning/rank.ts). */
+let similarity: ArtistGraph = new Map();
+export function artistGraph(): ArtistGraph {
+  return similarity;
 }
-let loaded = false;
+// Tablo her yeni radyoyla büyür. Eskiden yalnız açılışta okunuyordu: günlerce
+// açık kalan (ya da ilk kez kurulan) uygulama yeni sanatçıları hiç tanımıyordu.
+let written = 0;
+let loadedAt = -1;
 
 /** Bir tohumdan tutulan en fazla komşu sayısı (okuma + budama sınırı). */
 const MAX_EDGES_PER_SEED = 60;
 /** Komşunun tohum olabilmesi için gereken en az birliktelik. */
 const MIN_EDGE_WEIGHT = 2;
 
-export async function loadGraph(force = false): Promise<void> {
+export async function loadGraph(): Promise<void> {
   if (!isTauri()) return;
-  if (loaded && !force) return;
+  if (loadedAt === written) return;
+  const version = written;
   try {
     const db = await getDb();
     const rows = await db.select<
@@ -53,7 +57,7 @@ export async function loadGraph(force = false): Promise<void> {
     >(
       `SELECT seed, neighbor, weight, sample_id FROM artist_edges`
     );
-    neighbors = buildNeighborMap(
+    similarity = buildArtistGraph(
       rows.map((r) => ({ a: artistKey(r.seed), b: artistKey(r.neighbor), weight: r.weight }))
     );
     const next = new Map<string, Edge[]>();
@@ -68,7 +72,7 @@ export async function loadGraph(force = false): Promise<void> {
       if (arr.length > MAX_EDGES_PER_SEED) arr.length = MAX_EDGES_PER_SEED;
     }
     graph = next;
-    loaded = true;
+    loadedAt = version;
   } catch (e) {
     console.error("[resonance] komşuluk grafiği okunamadı:", e);
   }
@@ -119,6 +123,7 @@ export async function noteRadioResults(
         params
       );
     }
+    written += 1;
   } catch (e) {
     console.error("[resonance] komşuluk kenarları yazılamadı:", e);
   }

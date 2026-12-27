@@ -9,7 +9,7 @@ import { isProbeCandidate, loadMood, moodMultiplier } from "./mood";
 import { filterQueries, type FilterQuery } from "./filters";
 import { isBlocked, loadBlockedArtists } from "./blocked";
 import { loadArtistPrefs, prefWeight } from "./prefs";
-import { loadGraph, neighborMap, neighborSeeds, noteRadioResults } from "./graph";
+import { artistGraph, loadGraph, neighborSeeds, noteRadioResults } from "./graph";
 import { noteGenrePool } from "./tags";
 import { loadRecBlocks } from "./recBlocks";
 import { newSeed, shuffleArray } from "./shuffle";
@@ -19,6 +19,7 @@ import {
   artistKey,
   blockedByHistory,
   buildGeneralSignals,
+  buildRanker,
   DAY_MS,
   effectiveArtist,
   EVIDENCE_HALF_LIFE_DAYS,
@@ -28,7 +29,6 @@ import {
   isLikelySong,
   isStyledIsolated,
   normKey,
-  rankWeight,
   shuffledBy,
   songCore,
   takeInTurns,
@@ -304,8 +304,7 @@ async function computeRecommendations(
     loadArtistPrefs(),
     loadGraph(),
   ] as const);
-  const neighbors = neighborMap();
-  const rank = (artist: string, strength = 1) => rankWeight(artist, signals, neighbors, strength);
+  const rank = buildRanker(signals, artistGraph()).weight;
 
   // SERT dışlama: kuyrukta ya da bu oturumda var, açıkça beğenilmedi, ertelendi
   // ya da zaten bu listede.

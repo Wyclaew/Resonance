@@ -49,14 +49,14 @@ const ops: Record<string, (c: Core, i: any) => any> = {
   /** Olay geçmişi → sinyaller, sanatçı puanları ve belirlenimci seçim. */
   rank: (c, i) => {
     const signals = c.buildGeneralSignals(i.history);
-    const neighbors = c.buildNeighborMap(i.edges);
-    const score = (a: string) => c.artistRank(a, signals, neighbors);
+    const ranker = c.buildRanker(signals, c.buildArtistGraph(i.edges));
+    const score = (a: string) => ranker.rank(a);
     const streams = i.streams.map((s: any) =>
       c.weightedOrder(
         s.tracks,
         `${i.seed}|${s.name}`,
         (t: any) => t.id,
-        (t: any) => c.rankWeight(c.tasteArtist(t.title, t.artist), signals, neighbors)
+        (t: any) => ranker.weight(c.tasteArtist(t.title, t.artist))
       )
     );
     const used = new Set<string>();
@@ -68,13 +68,13 @@ const ops: Record<string, (c: Core, i: any) => any> = {
     });
     return {
       signals,
-      priors: Object.fromEntries(i.artists.map((a: string) => [a, c.artistPrior(a, signals, neighbors)])),
+      priors: Object.fromEntries(i.artists.map((a: string) => [a, ranker.prior(a)])),
       scores: Object.fromEntries(i.artists.map((a: string) => [a, score(a)])),
       ranking: [...i.artists].sort((a: string, b: string) => score(b) - score(a) || (a < b ? -1 : 1)),
       picks: picks.map((p: any) => p.item.id),
     };
   },
-  neighbors: (c, i) => c.buildNeighborMap(i),
+  graph: (c, i) => c.buildArtistGraph(i),
   order: (c, i) => ({
     hashes: i.items.map((x: any) => c.hash32(`${i.seed}|${x.id}`)),
     order: c.weightedOrder(i.items, i.seed, (x: any) => x.id, (x: any) => x.weight).map((x: any) => x.id),

@@ -13,10 +13,51 @@ indi (`RANK_SHARPNESS = 2`). Değer büyüdükçe sevilenler sıklaşır, çeşi
 
 **Denenip bırakılan.** Oturum moduna enerji ekleyen türevler bugünkü `mood.ts`'ten iyi çıkmadı.
 
-## Sürüm 2 (2026-12-26, `docs/LEARNING.md`)
+## Sürüm 3 (2026-12-27): benzer sanatçılardan öğrenme
 
 ```
-node scripts/taste/run.mjs evaluate   # gerçek geçmiş, uygulamanın kendi çekirdeği, zamanda ileri sarma
+sqlite3 "file:<canlı>?mode=ro" ".backup kopya.db"     # uygulama açıkken canlı dosyayı kilitlememek için
+node scripts/taste/run.mjs evaluate kopya.db           # yaklaşık bir dakika
+```
+
+Oturum içi ayırt etme, sürüm 2 (1.10.0 / 1.1.0) → sürüm 3. İlk %60 ayar için; son %40 (26 Kasım
+sonrası, 1386 öneri, 167 geçilen) karar kuralı yazıldıktan sonra açıldı.
+
+| Sınav dönemi | Sürüm 2 | Sürüm 3 | Fark, %95 aralık |
+|---|---|---|---|
+| Hepsi | 0,665 | 0,715 | +0,050 [+0,020, +0,084] |
+| Kanıtı olmayan sanatçı | 0,555 | 0,718 | +0,164 [+0,013, +0,296] |
+| Tanınan sanatçı | 0,683 | 0,703 | +0,020 [−0,008, +0,047] |
+| Filtreli Keşfet | 0,640 | 0,669 | +0,029 [−0,011, +0,077] |
+
+Ayar döneminde +0,038 [+0,016, +0,063]. Tek dinleyici, yalnız eski motorun önerdiği şarkılar: yeni
+motorun farklı seçeceği şarkıların sonucu bu veriden bilinemez.
+
+**Düzeltme: sürüm 2 tablosu iyimserdi.** Komşuluk tablosu yalnız son hâlini saklar; o ölçüm bu yüzden
+gelecekten bağ sızdırıyordu. "Kanıtı olmayan sanatçı 0,618" sayısı sızıntısız ölçümde 0,54–0,62
+arasıdır. Artık tablo `rowid` sırasından o günkü hâline geri kurulur.
+
+**Kısa süreli niyet: denendi, eklenmedi.** Hepsi ayar döneminde, aynı ölçümle:
+
+| Yaklaşım | Sonuç |
+|---|---|
+| Oturumda az önce tutana / geçilene benzerlik (6 tür) | −0,02 … +0,01, sıfırdan ayırt edilemiyor |
+| Son 1, 3, 7 günün zevki | 45 günlük kanıttan kötü |
+| Kanıt yarı ömrü 21 / 10 gün | 0,693 → 0,686 / 0,668: kötü |
+| Saate ve güne göre ağırlıklı kanıt | düz kanıttan iyi değil |
+| Son tamamlananlarla aynı dil | tek başına +0,05, ama tümü uzun süreli dil tercihi; o çıkarılınca −0,01 |
+| Uzun süreli dil oranı | sınavda ek katkısı +0,006 [−0,006, +0,019]; Türkçe başlık payını düşürüyor |
+| Geçişler artınca sıralamayı keskinleştirme | puan × geçiş etkileşimi kanıtlanmadı [−1,3, +2,1] |
+
+"Etkisi yok" değil, "bu veride kanıtlanamadı": ayar döneminde 225 geçiş var, ±0,03'ten küçük etkiyi
+göstermeye yetmez. `is_rec` / `seed_artist` yazan satırlar biriktikçe yeniden sınanmalı.
+
+**Benzetim** (12 tekrar, sürüm 3 − sürüm 2): fark 0,000 … +0,021, hiçbiri kesin değil; gerileme yok,
+etkin sanatçı sayısı %1–11 daha az.
+
+## Sürüm 2 (2026-12-26)
+
+```
 node scripts/taste/run.mjs simulate   # gizli zevki bilinen sentetik dinleyiciler, kapalı döngü
 node scripts/taste/run.mjs fixtures   # masaüstü ve mobilin ortak örneklerini yeniden üretir
 ```

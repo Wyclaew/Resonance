@@ -111,8 +111,7 @@ const empty = { ...history, votes: [], members: [], plays: [] };
 for (const seed of ["seed-1", "seed-2", "gece"]) add("rank", "rank", `geçmişle, tohum ${seed}`, { history, edges, artists, streams, seed, limit: 6, exclude: ["r11"] });
 add("rank", "rank", "başka saat ve gün", { history: { ...history, hour: 8, dow: 6 }, edges, artists, streams, seed: "seed-1", limit: 20, exclude: [] });
 add("rank", "rank", "soğuk başlangıç: hiç geçmiş yok", { history: empty, edges: [], artists, streams, seed: "seed-1", limit: 5, exclude: [] });
-add("rank", "neighbors", "eşit ağırlıkta komşu, en çok 25",
-  Array.from({ length: 30 }, (_, k) => ({ a: "hub", b: `n${String(k).padStart(2, "0")}`, weight: k < 3 ? 2 : 1 })));
+add("rank", "graph", "benzerlik vektörleri: çok çıkan sanatçı az, iki yön toplanır, kendisi dahil", [...edges, { a: "", b: "x", weight: 1 }, { a: "y", b: "z", weight: 0 }]);
 
 // ── sıra ve eşitlik ──
 const items = Array.from({ length: 12 }, (_, k) => ({ id: `id${k}`, weight: k % 3 === 0 ? 4 : k % 3 === 1 ? 1 : 0 }));

@@ -6,7 +6,7 @@
  * Sonucu değiştiren her düzenlemede LEARNING_VERSION artar ve örnekler
  * yeniden üretilir.
  */
-export const LEARNING_VERSION = 2;
+export const LEARNING_VERSION = 3;
 
 export * from "./identity";
 export * from "./listen";

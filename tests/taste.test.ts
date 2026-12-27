@@ -5,12 +5,14 @@ import { calls, handlers } from "./fakes/tauri";
 import { resetDb, rows, run } from "./fakes/sql";
 import { acceptanceRate, buildAcceptance } from "../src/lib/acceptance";
 import { filterQueries } from "../src/lib/filters";
+import { artistGraph, loadGraph, noteRadioResults } from "../src/lib/graph";
 import { recordPlay } from "../src/lib/history";
 import { buildPlaylistTaste, loadPlaylistStyles, setPlaylistStyle } from "../src/lib/playlistProfile";
 import { recommendFor } from "../src/lib/playlistRadio";
 import { blockInPlaylist, LIST_PRIOR_PREFIX, snoozeSong } from "../src/lib/recBlocks";
 import { buildSignals, getRecommendations, SourcesUnreachable } from "../src/lib/recommender";
 import { setSetting } from "../src/lib/settings";
+import { buildRanker } from "../src/lib/learning";
 import { listArtistNames } from "../src/lib/artistNames";
 import { loadMood, moodMultiplier, topStyles } from "../src/lib/mood";
 import { passesStyle } from "../src/lib/styleGate";
@@ -304,4 +306,21 @@ test("listenin öğrendiği sanatçı ekranda okunur adıyla görünür", async 
   const names = await listArtistNames("p8");
   const shown = [...(await buildPlaylistTaste("p8")).artists.keys()].map((id) => names.get(id));
   assert.deepEqual(shown.sort(), ["Can Deniz", "Işık Tonu", "Yalnız Telefonda"]);
+});
+
+test("benzer sanatçıya verilen tepki yeni sanatçıya taşınır, uygulama açıkken de", async () => {
+  for (const [name, ms] of [["Liked", 190_000], ["Skipped", 4000]] as const) {
+    for (let k = 0; k < 6; k++) addPlay(track(`${name}${k}`, name), { ms, rec: 1 });
+  }
+  await loadGraph();
+  assert.equal(artistGraph().has("newcomer"), false);
+
+  // Hiç birlikte çıkmadılar; yalnız aynı sanatçılarla çıkıyorlar.
+  await noteRadioResults("Hub A", [track("l", "Liked"), track("n", "Newcomer")]);
+  await noteRadioResults("Hub B", [track("s", "Skipped"), track("o", "Outsider")]);
+  await loadGraph();
+  bumpTasteEpoch();
+  const { prior } = buildRanker(await buildSignals(30), artistGraph());
+  assert.ok(prior("newcomer") > prior("nobody") + 0.05);
+  assert.ok(prior("outsider") < prior("nobody") - 0.05);
 });

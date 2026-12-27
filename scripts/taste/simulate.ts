@@ -4,10 +4,10 @@
 //
 //   node scripts/taste/run.mjs simulate
 import {
-  artistKey, blockedByHistory, buildGeneralSignals, buildMood, buildNeighborMap, DAY_MS, moodWeight,
-  rankWeight, takeInTurns, unit, weightedOrder, type MoodRow, type PlayRow, type RecommendedRow, type VoteRow,
+  artistKey, blockedByHistory, buildGeneralSignals, buildArtistGraph, buildMood, buildRanker, DAY_MS, moodWeight,
+  RANK_SHARPNESS, takeInTurns, unit, weightedOrder, type MoodRow, type PlayRow, type RecommendedRow, type VoteRow,
 } from "../../src/lib/learning";
-import { legacyAcceptance, legacyRank } from "./legacy";
+import { legacyNeighbors, legacyRanker } from "./legacy";
 
 const STYLES = 14, PER_STYLE = 30, SONGS = 14, DAYS = 40, BATCH = 20;
 type Engine = "eski" | "yeni" | "rastgele";
@@ -39,7 +39,7 @@ function world(seed: string) {
 function run(p: Persona, engine: Engine, seed: string) {
   const radio = world(seed);
   const plays: PlayRow[] = [], votes: VoteRow[] = [], recs = new Map<string, RecommendedRow>();
-  const accept = new Map<string, number[]>(), edges = new Map<string, { a: string; b: string; weight: number }>();
+  const edges = new Map<string, { a: string; b: string; weight: number }>();
   const start = Date.UTC(2026, 0, 1, 17);
   const love = new Map<string, number>(); // sanatçı başına sabit sapma: tarzın hepsi sevilmez
   const taste = (a: string, day: number) => {
@@ -56,13 +56,13 @@ function run(p: Persona, engine: Engine, seed: string) {
   for (let day = 0; day < DAYS; day++) {
     const now = start + day * DAY_MS;
     const signals = buildGeneralSignals({ now, hour: 20, dow: day % 7, halfLifeDays: 30, votes, members, plays });
-    const neighbors = buildNeighborMap([...edges.values()]);
+    const ranker = buildRanker(signals, buildArtistGraph([...edges.values()]));
+    const old = legacyRanker(signals, legacyNeighbors([...edges.values()]));
     const mood = buildMood(plays.map((x) => ({ ...x, seed_artist: (x as unknown as MoodRow).seed_artist })), now);
     const weight = (a: string) => {
       if (engine === "rastgele") return 1;
       const k = artistKey(a);
-      return engine === "yeni" ? rankWeight(k, signals, neighbors)
-        : Math.exp(2 * legacyRank(signals.evidence.get(k), signals.affinity.get(k) ?? 0, legacyAcceptance(accept.get(k) ?? []), signals.baseRate));
+      return engine === "yeni" ? ranker.weight(k) : Math.exp(RANK_SHARPNESS * old(k));
     };
     const known = [...new Set([...members.map((m) => m.artist), ...plays.map((x) => x.artist)])].filter((a) => (signals.affinity.get(artistKey(a)) ?? 0) > 0);
     const s = `${seed}|${engine}|${day}`;
@@ -76,8 +76,7 @@ function run(p: Persona, engine: Engine, seed: string) {
       }
       return weightedOrder(got, `${s}|${a}`, (x) => x.id, (x) => weight(x.artist));
     });
-    const blocked = engine === "yeni" ? blockedByHistory([...recs.values()], now, false)
-      : new Set([...recs.values()].filter((r) => now - r.recommended_at < 45 * DAY_MS).map((r) => r.track_id));
+    const blocked = blockedByHistory([...recs.values()], now, false);
     const batchArtists = new Set<string>();
     const picks = takeInTurns(streams, BATCH, (x) => !blocked.has(x.id) && !batchArtists.has(x.artist) && !!batchArtists.add(x.artist));
     // Partinin tamamı dinlenmez: gerçekte önerilerin üçte biri hiç sıraya gelmiyor.
@@ -96,7 +95,6 @@ function run(p: Persona, engine: Engine, seed: string) {
       const row = { track_id: item.id, title: "", artist: item.artist, ms_played: ok ? 195_000 : 4000, duration_ms: 200_000, played_at: at,
         hour: 20, dow: day % 7, context: null, playlist_id: null, is_rec: 1, was_rec: null, in_list: null, style_json: null, seed_artist: seeds[stream] };
       plays.push(row);
-      accept.set(artistKey(item.artist), [...(accept.get(artistKey(item.artist)) ?? []), ok ? 0.98 : 0.02]);
       if (ok && unit(seed, `vote|${item.id}`) < 0.04) votes.push({ track_id: item.id, title: "", artist: item.artist, value: 1, created_at: at, hour: 20, dow: day % 7 });
     });
   }
@@ -106,9 +104,11 @@ function run(p: Persona, engine: Engine, seed: string) {
 }
 
 const SEEDS = Number(process.env.TEKRAR ?? 12);
+const only = process.env.KISI;
 const keys = ["rate", "first", "shift", "fresh", "effective"] as const;
 console.log("tamamlanma: genel · ilk 5 gün · 20.–30. gün · ilk kez duyulan sanatçı · etkin sanatçı sayısı");
 for (const p of personas) {
+  if (only && p.name !== only) continue;
   const res = Object.fromEntries((["rastgele", "eski", "yeni"] as Engine[]).map((e) =>
     [e, Array.from({ length: SEEDS }, (_, i) => run(p, e, `w${i}`))])) as Record<Engine, ReturnType<typeof run>[]>;
   const mean = (e: Engine, k: (typeof keys)[number]) => res[e].reduce((s, r) => s + r[k], 0) / SEEDS;

@@ -1,4 +1,4 @@
-# Ortak öğrenme tanımı (sürüm 2)
+# Ortak öğrenme tanımı (sürüm 3)
 
 Masaüstü ve mobil müzik zevkini **aynı kodla** öğrenir: `src/lib/learning/`. Mobil bu klasörü
 bayt bayt kopyalar. Ortak örnekler `tests/fixtures/learning/*.json`; iki depo da aynı dosyayı koşar.
@@ -70,9 +70,19 @@ puan = 0,55·logit(oran) + 0,6·tanh(yakınlık) − 0,25·ln(1 + son 3 gün) + 
 oran = (tamamlanan + 4·önsel) / (dinlenen + 4)
 ```
 
-**Önsel**, sanatçının radyoda birlikte çıktığı en güçlü 25 komşusunun oranıdır; komşu kanıtı yoksa
-genel orana iner. Yeni sanatçı böylece körlemesine puanlanmaz. Komşuluk grafiği cihazda birikir ve
-senkronlanmaz: iki cihaz aynı kuralı uygular ama grafiği farklıysa yeni sanatçı puanı ayrışabilir.
+**Önsel**, BENZER sanatçıların tamamlanma oranıdır (`buildArtistGraph`, `buildRanker`):
+
+```
+önsel = (Σ benzerlik·tamamlanan + 4·genel oran) / (Σ benzerlik·dinlenen + 4)
+```
+
+- Benzerlik, iki sanatçının radyo komşuluk vektörlerinin kosinüsüdür: hiç birlikte çıkmamış iki
+  sanatçı da aynı sanatçılarla çıkıyorsa benzerdir. Vektör değeri `ln(1+birliktelik)/√ln(2+derece)`;
+  her radyoda çıkan sanatçı az sayılır. Sanatçının kendisi de vektördedir (en büyük değeriyle).
+- Sanatçının kendi kanıtı önselden çıkarılır; iki kez sayılmaz.
+- Toplam doğrusaldır: `heard` bir kez kurulur, aday başına iş kendi komşusu kadardır.
+- Komşuluk tablosu cihazda birikir ve senkronlanmaz: iki cihaz aynı kuralı uygular ama tablosu
+  farklıysa yeni sanatçı puanı ayrışabilir. Tablo her yeni radyodan sonra yeniden okunmalıdır.
 
 Örnekleme ağırlığı `exp(2·puan)`; tohumda oturum modu ve kullanıcının elle verdiği "daha çok /
 daha az" ile çarpılır.
@@ -106,7 +116,8 @@ parça o listede önerilmez. Aday uyumu = sanatçı × dil/yazı payı × süre 
 ## 8. Oturum modu (`mood.ts`)
 
 Son 3 saatin öneri dinlemelerinden, tohum sanatçı başına türetilir (çarpan 0,5 … 2). Uygulama
-kapanınca ve cihaz değişince sürer.
+kapanınca ve cihaz değişince sürer. Bir duygu tahmini değildir: yalnız son dinlemelerin özetidir ve
+arayüz de böyle söylemelidir.
 
 ## Senkronlanan ayar anahtarları
 
@@ -120,5 +131,5 @@ Bulut şeması değişmez; hepsi `settings` satırıdır.
 
 ## Uyumluluk
 
-Veritabanı göçü yok. Sürüm 1 kullanan cihaz (masaüstü 1.9.10, mobil 1.0.7) aynı satırları yazar ve
-okur; yalnız sıralaması eski kalır ve yeni ayar anahtarlarını yok sayar.
+Veritabanı göçü yok. Eski sürüm kullanan cihaz (sürüm 1: masaüstü 1.9.10, mobil 1.0.7; sürüm 2:
+masaüstü 1.10.0, mobil 1.1.0) aynı satırları yazar ve okur; yalnız sıralaması eski kalır.
