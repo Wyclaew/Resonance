@@ -1,6 +1,7 @@
 import { getDb } from "./db";
 import { t } from "./i18n";
 import { getDeviceId, newUid } from "./device";
+import { syncNow } from "./sync/engine";
 
 // Dışa aktarılan JSON yedeğini içe aktarma (birleştirme).
 // Dışa aktarma SettingsView.exportData'da üretilir: tüm tabloların ham satırları.
@@ -51,6 +52,11 @@ export async function importBackup(json: string): Promise<ImportResult> {
   if (!data || data.version !== 1 || !Array.isArray(data.tracks)) {
     throw new Error(t("backup.invalid"));
   }
+
+  // Bekleyen silmeler ÖNCE gelsin: yedekten dönen şarkı o zaman yeniden ekleme
+  // sayılır. Sonra gelselerdi geri yükleneni silerlerdi. Senkron kapalıysa ya
+  // da ağ yoksa hiçbir şey yapmaz.
+  await syncNow("pull");
 
   const db = await getDb();
   const res: ImportResult = { playlists: 0, tracks: 0, links: 0, votes: 0, plays: 0 };

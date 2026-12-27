@@ -229,6 +229,19 @@ test("yedek, bilinen parça adını bozmaz ve listeyi diriltirken silmeye yenilm
   assert.equal(alive("youtube:v2"), 1);
 });
 
+test("yedekten dönen şarkıyı, buluttan henüz gelmemiş eski silme geri almaz", async () => {
+  await sharedList();
+  const json = await buildBackupJson();
+  otherDevice("playlist_tracks", { track_id: "youtube:v2" }, { deleted: 1, updated_at: Date.now() - MIN });
+  await importBackup(json);
+  await syncNow("pull"); // canlı bildirim, göndermeden önce gelebilir
+  await syncNow();
+  assert.equal(alive("youtube:v2"), 1);
+  assert.equal(Number(cloudLink("youtube:v2").deleted), 0);
+  // Silinmemiş üyeliğin eklenme zamanı yerinde kalır (zevk ve sıralama ona bakar).
+  assert.ok(Number(cloudLink("youtube:v1").added_at) < Date.now() - 23 * 60 * MIN);
+});
+
 test("uzaktan gelen değişiklik, dinleyiciye yalnız değişen tabloları söyler", async () => {
   await sharedList();
   let seen: string[] = [];
