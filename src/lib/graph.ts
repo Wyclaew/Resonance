@@ -40,6 +40,16 @@ export function artistGraph(): ArtistGraph {
 // açık kalan (ya da ilk kez kurulan) uygulama yeni sanatçıları hiç tanımıyordu.
 let written = 0;
 let loadedAt = -1;
+let readAt = 0;
+let rowCount = 0;
+/**
+ * Büyük tabloyu her radyodan sonra yeniden kurmak telefonda arayüzü durduruyor
+ * (33 bin bağda 0,1–0,3 sn), karşılığı da yok: gerçek geçmişte günde bir
+ * tazelemek aynı ayırt etmeyi verdi (0,714 / 0,715). Küçük tablo hemen tazelenir:
+ * yeni kullanıcıda her radyo çok şey öğretir ve hesap ucuzdur.
+ */
+const LARGE_GRAPH = 5_000;
+const LARGE_REFRESH_MS = 6 * 3_600_000;
 
 /** Bir tohumdan tutulan en fazla komşu sayısı (okuma + budama sınırı). */
 const MAX_EDGES_PER_SEED = 60;
@@ -49,6 +59,7 @@ const MIN_EDGE_WEIGHT = 2;
 export async function loadGraph(): Promise<void> {
   if (!isTauri()) return;
   if (loadedAt === written) return;
+  if (rowCount >= LARGE_GRAPH && Date.now() - readAt < LARGE_REFRESH_MS) return;
   const version = written;
   try {
     const db = await getDb();
@@ -74,6 +85,8 @@ export async function loadGraph(): Promise<void> {
     }
     graph = next;
     loadedAt = version;
+    readAt = Date.now();
+    rowCount = rows.length;
   } catch (e) {
     console.error("[resonance] komşuluk grafiği okunamadı:", e);
   }

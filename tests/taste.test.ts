@@ -324,3 +324,21 @@ test("benzer sanatçıya verilen tepki yeni sanatçıya taşınır, uygulama aç
   assert.ok(prior("newcomer") > prior("nobody") + 0.05);
   assert.ok(prior("outsider") < prior("nobody") - 0.05);
 });
+
+test("büyük benzerlik tablosu her radyoda değil, altı saatte bir yeniden kurulur", async (t) => {
+  const start = Date.now();
+  let now = start;
+  t.mock.method(Date, "now", () => now);
+  run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5200)
+       INSERT INTO artist_edges (seed, neighbor, weight, updated_at) SELECT 'big' || (i % 50), 'n' || i, 1, 1 FROM n`);
+  await noteRadioResults("Warm Up", [track("w", "Warm Guest")]);
+  now += 7 * 3_600_000;
+  await loadGraph();
+  assert.equal(artistGraph().has("warmguest"), true);
+  await noteRadioResults("Late Hub", [track("q", "Late Guest")]);
+  await loadGraph();
+  assert.equal(artistGraph().has("lateguest"), false);
+  now += 7 * 3_600_000;
+  await loadGraph();
+  assert.equal(artistGraph().has("lateguest"), true);
+});
