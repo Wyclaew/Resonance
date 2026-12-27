@@ -57,6 +57,7 @@ export async function loadGraph(): Promise<void> {
     >(
       `SELECT seed, neighbor, weight, sample_id FROM artist_edges`
     );
+    if (version < loadedAt) return; // bu arada daha yeni bir okuma bitti
     similarity = buildArtistGraph(
       rows.map((r) => ({ a: artistKey(r.seed), b: artistKey(r.neighbor), weight: r.weight }))
     );
