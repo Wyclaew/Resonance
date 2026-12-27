@@ -235,6 +235,18 @@ textarea:focus-visible {
 .animate-pop-in {
   animation: res-pop-in 0.14s ease both;
 }
+/* Kapağın büyük, bulanık yansıması: Keşfet'in çalan kartı onun rengini alır. */
+@keyframes res-wash {
+  from {
+    opacity: 0;
+  }
+}
+.animate-wash {
+  filter: blur(48px) saturate(1.4);
+  transform: scale(1.4);
+  opacity: 0.28;
+  animation: res-wash 0.6s ease both;
+}
 .animate-confetti {
   animation: res-confetti linear both;
 }

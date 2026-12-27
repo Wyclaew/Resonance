@@ -113,18 +113,12 @@ const tr = {
 
   // — Keşfet sayfası
   "discover.title": "Keşfet",
-  "discover.subtitle": "Zevkini öğrenen, son dinlediklerine uyan sonsuz keşif.",
   "discover.filters": "Filtreler",
   "discover.moodGroup": "Ruh hali",
   "discover.genreGroup": "Tür",
   "discover.apply": "Yeni keşif",
-  "discover.random": "Rastgele",
   "discover.clear": "Temizle",
-  "discover.noFilterHint":
-    "Filtre seçmezsen öğrenme algoritması ne öneriyorsa o gelir.",
-  "discover.filterHint": "{count} filtre seçili — yeni keşif başlat.",
   "discover.upNext": "Sıradakiler",
-  "discover.nowPlaying": "Şimdi çalıyor",
   "discover.probe": "Farklı bir tarz",
   "discover.probeHint":
     "Bu oturumda henüz denenmemiş, farklı bir tarz.",
@@ -134,8 +128,6 @@ const tr = {
   "discover.moodNow": "Bu oturumda tuttu: {styles}",
   "discover.blockHint": "Bu sanatçıyı bir daha önerme",
   "discover.blocked": "{artist} artık önerilmeyecek",
-  "discover.lockHint": "Bu tarzda devam et (tarz kilidi)",
-  "discover.lockedOn": "Tarz kilidi: {artist}",
   "discover.unlock": "kaldır",
 
   // — Keşfet filtreleri
@@ -226,8 +218,6 @@ const tr = {
   "sync.sessionLost":
     "Senkron oturumu düştü — Hesap & Senkron'dan tekrar giriş yap (o zamana kadar veriler yalnız bu cihazda kalır).",
   "sync.resumedFrom": "{device} cihazındaki sıra yüklendi — çalmaya basınca devam eder",
-  "discover.randomBlocked": "Filtre seçiliyken rastgele kullanılamaz — önce filtreleri temizle",
-  "discover.pickFilterFirst": "Önce bir tür veya ruh hali seç (ya da Rastgele'ye bas)",
   "playlist.nowPlaying": "Çalıyor",
   "playlist.nowPaused": "Duraklatıldı",
   "playlist.more": "Liste seçenekleri",
@@ -647,10 +637,6 @@ const tr = {
   "sync.resetLinkBad": "Bağlantı geçersiz görünüyor — tamamını kopyaladığından emin ol.",
   "sync.schemaOutdated":
     "Sunucu şeması eski: uygulama yeni bir tablo ekledi ama Supabase'de yok. Supabase → SQL Editor'de docs/supabase-schema.sql dosyasını yeniden çalıştır (tekrar çalıştırmak güvenli). Diğer tablolar senkronlanmaya devam ediyor.",
-  "discover.filtersShow": "Filtreleri göster",
-  "discover.filtersHide": "Filtreleri gizle",
-  "discover.filtersActive": "{count} filtre",
-  "discover.filtersNone": "Filtre yok",
   // — Veri & Yedek
   "data.intro":
     "Çalma listelerin, oyların/karman bir JSON dosyasına yedeklenir (İndirilenler klasörüne). Bu dosyayı başka bir cihazda ya da bir arkadaşınla içe aktararak tüm listeleri paylaşabilirsin. Ses dosyaları dahil değildir — şarkılar her cihazda ilk çalmada otomatik indirilir. (Ayarlar/gizli anahtarlar paylaşılmaz.)",
@@ -724,8 +710,8 @@ const tr = {
   // — Öneri gerekçeleri (recommender.ts)
   "rec.badge": "Resonance önerisi",
   "rec.exhausted": "Şimdilik yeni öneri kalmadı — biraz sonra tekrar dene",
-  "rec.newDiscovery": "{seed} tarzında yeni keşif: {artist}",
-  "rec.contextual": "{day} bu saatlerde {seed} seviyorsun",
+  "rec.newDiscovery": "{seed} tarzında yeni keşif",
+  "rec.contextual": "{seed} sevdiğin için",
   "rec.favorite": "{day} bu saatlerde sevdiğin bir parça",
   "rec.fromPlaylist": "{seed} listendeki sanatçılardan biri",
   "rec.snooze": "30 gün önerme",
@@ -797,8 +783,6 @@ const tr = {
   "dups.apply": "Kopyaları çıkar",
   "dups.badge": "{n} tekrar",
   "dups.removed": "{n} kopya listeden çıkarıldı.",
-  "discover.mixOnly": "Yalnız filtre",
-  "discover.mixTaste": "Zevkimle karıştır",
   "discover.mix0": "Yalnız filtre",
   "discover.mix1": "Biraz zevkim",
   "discover.mix2": "Zevkimle karışık",
@@ -1019,18 +1003,12 @@ const en: Record<TrKey, string> = {
   "queue.noOtherStyle": "No other style found — vote on more tracks",
 
   "discover.title": "Discover",
-  "discover.subtitle": "Endless discovery that learns your taste and follows what you play.",
   "discover.filters": "Filters",
   "discover.moodGroup": "Mood",
   "discover.genreGroup": "Genre",
   "discover.apply": "New discovery",
-  "discover.random": "Random",
   "discover.clear": "Clear",
-  "discover.noFilterHint":
-    "With no filters selected you get whatever the learning algorithm suggests.",
-  "discover.filterHint": "{count} filter(s) selected — start a new discovery.",
   "discover.upNext": "Up next",
-  "discover.nowPlaying": "Now playing",
   "discover.probe": "Something different",
   "discover.probeHint":
     "A different style you haven't tried this session.",
@@ -1040,8 +1018,6 @@ const en: Record<TrKey, string> = {
   "discover.moodNow": "Landing this session: {styles}",
   "discover.blockHint": "Never recommend this artist again",
   "discover.blocked": "{artist} won't be recommended anymore",
-  "discover.lockHint": "Keep this style coming (style lock)",
-  "discover.lockedOn": "Style locked: {artist}",
   "discover.unlock": "remove",
 
   "filter.calm": "Calm",
@@ -1129,8 +1105,6 @@ const en: Record<TrKey, string> = {
   "sync.sessionLost":
     "Sync signed out — sign in again from Account & Sync (until then your data stays on this device only).",
   "sync.resumedFrom": "Loaded the queue from {device} — press play to continue",
-  "discover.randomBlocked": "Random is unavailable while filters are selected — clear them first",
-  "discover.pickFilterFirst": "Pick a genre or mood first (or hit Random)",
   "playlist.nowPlaying": "Playing",
   "playlist.nowPaused": "Paused",
   "playlist.more": "Playlist options",
@@ -1535,10 +1509,6 @@ const en: Record<TrKey, string> = {
   "sync.resetLinkBad": "That link looks invalid — make sure you copied all of it.",
   "sync.schemaOutdated":
     "Server schema is out of date: the app added a table that Supabase doesn't have yet. Re-run docs/supabase-schema.sql in Supabase → SQL Editor (safe to run again). The other tables keep syncing.",
-  "discover.filtersShow": "Show filters",
-  "discover.filtersHide": "Hide filters",
-  "discover.filtersActive": "{count} filter(s)",
-  "discover.filtersNone": "No filters",
   "data.intro":
     "Your playlists and votes/karma are backed up to a JSON file (in your Downloads folder). You can import that file on another device — or share it with a friend to pass on all your playlists. Audio files are not included; tracks download automatically on first play on each device. (Settings and secret keys are not shared.)",
   "data.exportBackup": "Export backup",
@@ -1606,8 +1576,8 @@ const en: Record<TrKey, string> = {
 
   "rec.badge": "Resonance pick",
   "rec.exhausted": "No new picks right now — try again in a bit",
-  "rec.newDiscovery": "New find in {seed}'s style: {artist}",
-  "rec.contextual": "You like {seed} around this time on {day}",
+  "rec.newDiscovery": "New find in {seed}'s style",
+  "rec.contextual": "Because you like {seed}",
   "rec.favorite": "A track you love around this time on {day}",
   "rec.fromPlaylist": "One of the artists in your {seed} playlist",
   "rec.snooze": "Don't suggest for 30 days",
@@ -1677,8 +1647,6 @@ const en: Record<TrKey, string> = {
   "dups.apply": "Remove copies",
   "dups.badge": "{n} duplicates",
   "dups.removed": "{n} copies removed from the playlist.",
-  "discover.mixOnly": "Filter only",
-  "discover.mixTaste": "Mix in my taste",
   "discover.mix0": "Filter only",
   "discover.mix1": "A bit of my taste",
   "discover.mix2": "Mixed with my taste",
