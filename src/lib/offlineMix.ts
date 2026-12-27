@@ -3,7 +3,7 @@ import type { Track } from "../types";
 import { isBlocked, loadBlockedArtists } from "./blocked";
 import { getDb, isTauri } from "./db";
 import { artistGraph, loadGraph } from "./graph";
-import { buildRanker, isLikelySong, songCore, tasteArtist, weightedOrder } from "./learning";
+import { buildRanker, effectiveArtist, isLikelySong, songCore, tasteArtist, weightedOrder } from "./learning";
 import { loadRecBlocks } from "./recBlocks";
 import { buildSignals, dislikedCores, type Recommendation } from "./recommender";
 import { newSeed } from "./shuffle";
@@ -47,7 +47,8 @@ export async function offlineMix(limit: number, halfLifeDays: number): Promise<R
     (r) =>
       onDisk.has(r.source_id) &&
       isLikelySong({ title: r.title, artist: r.artist, durationMs: r.duration_ms }) &&
-      !isBlocked(r.artist)
+      !isBlocked(r.artist) &&
+      !isBlocked(effectiveArtist(r))
   );
   const cores = new Set<string>([...disliked, ...blocks.snoozed.keys()]);
   const out: Recommendation[] = [];

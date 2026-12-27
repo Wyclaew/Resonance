@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "../../lib/db";
 import { isOffline } from "../../lib/net";
-import { getRecommendations, songCore } from "../../lib/recommender";
+import { getRecommendations, recordRecommended, songCore } from "../../lib/recommender";
 import type { Recommendation } from "../../lib/recommender";
 import { recommendFor } from "../../lib/playlistRadio";
 import { useSettingsStore } from "../useSettingsStore";
@@ -10,6 +10,18 @@ import { DISCOVERY_ID } from "./types";
 import { toRecItem, spreadByArtist } from "./queue";
 import { prefetchNext, prepareItem } from "./prefetch";
 import { usePlayerStore } from "../usePlayerStore";
+
+/**
+ * ⭐ KUYRUK NESLİ: sıradakiler baştan kurulunca artar (yeni çalma, yeni keşif,
+ * başka tarz, geri yükleme…). Hazırlanması saniyeler süren öneri, başladığı nesil
+ * geçtiyse uygulanmaz: eski tarzın beslemesi yeni sıraya karışıyor, geç biten
+ * keşif o arada seçilen şarkıyı eziyordu. Şarkı geçişi nesli DEĞİŞTİRMEZ.
+ */
+let epoch = 0;
+export const queueEpoch = (): number => epoch;
+export function newQueueEpoch(): number {
+  return ++epoch;
+}
 
 // Öneri getir ve MEVCUT kuyruğa, queueIndex sonrasında recEveryN aralıkla
 // serpiştir. Hem startSmartShuffle (taze karışık kuyruk) hem de akıllı-karışığa
@@ -22,6 +34,7 @@ export async function fetchAndInterleave(
   if (!s.recEnabled || (!s.recYouTube && !s.recLibrary)) return;
   const st = usePlayerStore.getState();
   const remaining = Math.max(1, st.queue.length - st.queueIndex);
+  const started = epoch;
   try {
     const exclude = new Set<string>([
       ...extraExclude,
@@ -39,7 +52,7 @@ export async function fetchAndInterleave(
       useLibrary: s.recLibrary,
       halfLifeDays: s.karmaHalfLifeDays,
     });
-    if (recs.length === 0) return;
+    if (recs.length === 0 || started !== epoch) return;
     rememberRecs(recs);
     const spread = spreadByArtist(recs);
     usePlayerStore.setState((state) => {
@@ -157,7 +170,7 @@ export const TARGET_QUEUE_AHEAD = 20;
 
 // Radyo uzun oturumda tükenmesin: kuyruk sonuna yaklaşınca arka planda yeni
 // öneri çekip ekler (sonsuz radyo). Ekran koruyucu aktifken çalışmaz.
-export let feeding: Promise<number> | null = null;
+let feeding: { epoch: number; task: Promise<number> } | null = null;
 export const FEED_TIMEOUT_MS = 40_000;
 /**
  * Kuyruğu önerilerle uzatır; kaç parça eklendiğini döndürür. Aynı anda tek
@@ -167,17 +180,18 @@ export const FEED_TIMEOUT_MS = 40_000;
  * @param relaxed tekrar engelleri gevşetilir (tarz ve filtre AYNI kalır).
  */
 export function feedQueue(relaxed = false): Promise<number> {
-  if (feeding) return feeding;
+  // Eski neslin beslemesi bu kuyruğa bir şey eklemeyecek; onu bekleme.
+  if (feeding?.epoch === epoch) return feeding.task;
   const timeout = new Promise<number>((r) => setTimeout(() => r(0), FEED_TIMEOUT_MS));
-  const task = Promise.race([addRecommendations(relaxed), timeout])
+  const task: Promise<number> = Promise.race([addRecommendations(relaxed), timeout])
     .catch((e) => {
       console.error("[resonance] radyo beslenemedi:", e);
       return 0;
     })
     .finally(() => {
-      feeding = null;
+      if (feeding?.task === task) feeding = null;
     });
-  feeding = task;
+  feeding = { epoch, task };
   return task;
 }
 
@@ -187,6 +201,7 @@ export async function addRecommendations(relaxed: boolean): Promise<number> {
   if (!st.radioActive || !st.radioPlaylistId) return 0;
   const s = useSettingsStore.getState();
   if (!s.recEnabled || (!s.recYouTube && !s.recLibrary)) return 0;
+  const started = epoch;
   const playlistId = st.radioPlaylistId;
   const discovery = playlistId === DISCOVERY_ID;
   // Sıradaki (upcoming) şarkı sayısı hep TARGET_QUEUE_AHEAD (~20) tutulsun:
@@ -211,12 +226,14 @@ export async function addRecommendations(relaxed: boolean): Promise<number> {
     useYouTube: s.recYouTube,
     useLibrary: s.recLibrary,
     halfLifeDays: s.karmaHalfLifeDays,
+    record: !discovery, // Keşfet'te ancak kuyruğa girince yazılır (aşağıda)
   });
   const now = usePlayerStore.getState();
   if (recs.length === 0) return 0;
   // Bu arada başka bir şey açıldıysa sonuç ona ait değildir.
-  if (!now.radioActive || now.radioPlaylistId !== playlistId) return 0;
+  if (started !== epoch || !now.radioActive || now.radioPlaylistId !== playlistId) return 0;
   rememberRecs(recs);
+  if (discovery) void recordRecommended(recs);
   const items = spreadByArtist(recs).map((r) => toRecItem(r, playlistId));
   usePlayerStore.setState((state) => ({ queue: [...state.queue, ...items] }));
   prefetchNext();

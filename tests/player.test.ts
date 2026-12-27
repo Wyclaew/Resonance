@@ -7,6 +7,7 @@ import { initPlayer, usePlayerStore as player } from "../src/store/usePlayerStor
 import { useAppStore } from "../src/store/useAppStore";
 import { useSettingsStore } from "../src/store/useSettingsStore";
 import { useToastStore } from "../src/store/useToastStore";
+import { blockArtist, unblockArtist } from "../src/lib/blocked";
 import type { Track } from "../src/types";
 
 mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_800_000_000_000 });
@@ -461,4 +462,131 @@ test("çevrimdışı Keşfet'e çift basış karışımı bir kez kurar", async 
   assert.equal(countCalls("cache_files"), 1);
   assert.equal(countCalls("play_track"), 1);
   assert.equal(st().discovering, false);
+});
+
+const uids = () => st().queue.map((q) => q.uid);
+const upcoming = () => st().queue.slice(st().queueIndex + 1);
+const recorded = () => rows("SELECT COUNT(*) n FROM recommendation_history")[0].n;
+/** Radyoyu bekletir; dönen işlev bekleyen bütün istekleri cevaplar. */
+function holdRadio(): () => void {
+  const waiting: (() => void)[] = [];
+  handlers.music_radio = () =>
+    new Promise((r) =>
+      waiting.push(() => r(Array.from({ length: 30 }, () => track(`rec${radioSerial++}`))))
+    );
+  return () => waiting.splice(0).forEach((f) => f());
+}
+/** Sorgular (radyodan önce ve sonra) bitsin diye birkaç kez salar. */
+async function settle(release: () => void): Promise<void> {
+  for (let i = 0; i < 5; i++) {
+    release();
+    await wait(500);
+  }
+}
+
+test("tarz değişimini geri almak elle eklenen şarkıyı iki kez sıraya koymaz", async () => {
+  await startDiscover();
+  st().playNext(track("own1"));
+  st().addToQueue(track("own2"));
+  await st().changeStyle();
+  const undo = useToastStore.getState().toasts.at(-1)!.action!.fn;
+  tick(60_000);
+  st().next(); // own1 çalmaya başlar
+  await wait(400);
+  assert.equal(st().current!.id, "youtube:vown1");
+  const own2 = upcoming().find((q) => q.id === "youtube:vown2")!;
+  st().removeFromQueue(own2.uid);
+  undo();
+  assert.equal(new Set(uids()).size, uids().length);
+  assert.ok(!upcoming().some((q) => q.userQueued)); // çalınan tekrar gelmez, silinen dönmez
+});
+
+test("çevrimdışı karışım kurulurken seçilen şarkı ezilmez", async () => {
+  giveListeningHistory();
+  net.onLine = false;
+  let release = () => {};
+  handlers.cache_files = () =>
+    new Promise((r) => (release = () => r([{ sourceId: "h0", bytes: 1 }])));
+  handlers.is_cached = () => true;
+  void st().startDiscovery({ force: true });
+  await wait(300);
+  st().playNow(track(5), [track(5)]);
+  release();
+  await wait(1000);
+  assert.equal(st().current!.id, "youtube:v5");
+  assert.equal(st().discovering, false);
+});
+
+test("hazırlanan keşif, o arada seçilen şarkıyı ezmez ve geçmişe yazılmaz", async () => {
+  await startDiscover();
+  st().setDiscoveryFilters([]); // hazır partiyi at: radyo gerçekten beklensin
+  const release = holdRadio();
+  const n = recorded();
+  void st().startDiscovery({ force: true });
+  await wait(300);
+  assert.equal(st().discovering, true);
+  st().playNow(track(7), [track(7)]);
+  await settle(release);
+  assert.equal(st().current!.id, "youtube:v7");
+  assert.equal(recorded(), n);
+  assert.equal(st().discovering, false);
+});
+
+test("hazırlanan yeni tarz, o arada yüklenen Keşfet kuyruğunu ezmez", async () => {
+  await startDiscover();
+  const release = holdRadio();
+  const n = recorded();
+  void st().changeStyle();
+  await wait(300);
+  // Başka cihazın Keşfet kuyruğu: radyo kimliği AYNI, kuyruk farklı.
+  st().restoreDiscovery({
+    queue: st().queue.slice(0, 2),
+    queueIndex: 0,
+    positionMs: 0,
+    seedArtists: [],
+    filters: [],
+  } as never);
+  const kept = uids();
+  await settle(release);
+  assert.deepEqual(uids(), kept);
+  assert.equal(recorded(), n);
+  assert.equal(st().discovering, false);
+});
+
+test("eski tarzın geç biten beslemesi yeni sıraya karışmaz", async () => {
+  await startDiscover();
+  const release = holdRadio();
+  const asked = countCalls("music_radio");
+  // Kuyruğu azalt: arka plan beslemesi eski tarzla başlasın.
+  player.setState((x) => ({ queue: x.queue.slice(0, x.queueIndex + 3) }));
+  tick(60_000);
+  st().next();
+  await wait(300);
+  assert.ok(countCalls("music_radio") > asked, "besleme başlamış olmalı");
+  const tail = st().queue.at(-1)!;
+  st().restoreDiscovery({
+    queue: [st().current!, tail],
+    queueIndex: 0,
+    positionMs: 0,
+    seedArtists: [],
+    filters: [],
+  } as never);
+  const kept = uids();
+  const n = recorded();
+  await settle(release);
+  assert.deepEqual(uids(), kept);
+  assert.equal(recorded(), n);
+});
+
+test("engellenen sanatçı başka kanaldan da çevrimdışı karışıma girmez", async () => {
+  giveListeningHistory();
+  run("UPDATE tracks SET title = 'Can Koç - Fener', artist = 'netd müzik' WHERE source_id = 'h0'");
+  await blockArtist("Can Koç");
+  net.onLine = false;
+  handlers.cache_files = () => ["h0", "h1"].map((sourceId) => ({ sourceId, bytes: 1 }));
+  handlers.is_cached = () => true;
+  await st().startDiscovery({ force: true });
+  await wait(500);
+  assert.deepEqual(st().queue.map((q) => q.sourceId), ["h1"]);
+  await unblockArtist("Can Koç");
 });

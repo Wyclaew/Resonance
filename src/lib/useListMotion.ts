@@ -54,6 +54,7 @@ export function useListMotion(
       left++;
       const ghost = el.cloneNode(true) as HTMLElement;
       delete ghost.dataset.row;
+      ghost.setAttribute("inert", ""); // sönen kopyaya Tab ile gidilmesin
       Object.assign(ghost.style, { position: "absolute", top: `${top}px`, left: "0", right: "0" });
       layer.append(ghost);
       const out = ghost.animate(

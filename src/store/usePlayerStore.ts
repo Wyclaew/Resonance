@@ -46,6 +46,8 @@ import {
   topUpQueue,
   activateRadio,
   recommendedThisSession,
+  queueEpoch,
+  newQueueEpoch,
 } from "./player/feed";
 import { syncMediaSession } from "./player/mediaSession";
 
@@ -575,6 +577,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // Artık mod korunur: "smart" seçiliyken listeden çalmak beslemeyi açar.
     const smart = get().shuffleMode === "smart" && !!playlistId;
     recordOutgoing(get(), "jump");
+    newQueueEpoch();
     set({
       queue: withPending(items, idx, pendingUserQueued()),
       queueIndex: idx,
@@ -600,6 +603,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     preShuffleOrder = ordered.map((q) => q.uid);
     const items = reshuffleQueue(ordered, -1);
     recordOutgoing(get(), "jump");
+    newQueueEpoch();
     set({
       queue: withPending(items, 0, pendingUserQueued()),
       queueIndex: 0,
@@ -625,6 +629,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     );
     const first = baseItems[0];
     recordOutgoing(get(), "jump");
+    newQueueEpoch();
     set({
       queue: withPending(baseItems, 0, pendingUserQueued()),
       queueIndex: 0,
@@ -670,6 +675,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // Filtre türü garanti eder; diskteki şarkıların türü bilinmediği için orada yok.
     // Bekleme başlamadan işaretlenir: ikinci basış aynı işi tekrar başlatmasın.
     const offline = isOffline();
+    const started = queueEpoch();
     set({ discovering: true });
     let recs = offline
       ? get().discoveryFilters.length === 0
@@ -679,6 +685,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           })
         : []
       : takePrewarm();
+    if (started !== queueEpoch()) {
+      set({ discovering: false }); // karışım kurulurken başka bir şey açıldı
+      return;
+    }
     if (offline && !recs?.length) {
       set({ discovering: false });
       useToastStore.getState().show(t("common.offline"), "info");
@@ -705,10 +715,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           useYouTube: s.recYouTube,
           useLibrary: s.recLibrary,
           halfLifeDays: s.karmaHalfLifeDays,
+          record: false, // ancak gerçekten kullanılınca yazılır (aşağıda)
         });
-      } else if (!offline) {
-        // Prewarm kayıt yapmamıştı — kullanıldığı için şimdi kaydet.
-        await recordRecommended(recs);
+      }
+      if (started !== queueEpoch()) {
+        set({ discovering: false });
+        return;
       }
       if (recs.length === 0) {
         useToastStore
@@ -718,12 +730,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         return;
       }
       rememberRecs(recs);
+      if (!offline) void recordRecommended(recs);
       // Çeşitlilik: arka arkaya aynı sanatçı gelmesin.
       const items: QueueItem[] = spreadByArtist(recs).map((r) =>
         toRecItem(r, DISCOVERY_ID)
       );
       const first = items[0];
       recordOutgoing(get(), "jump");
+      newQueueEpoch();
       set({
         queue: withPending(items, 0, pendingUserQueued()),
         queueIndex: 0,
@@ -753,6 +767,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       void prewarmDiscovery();
     } catch (e) {
       console.error("[resonance] keşif başlatılamadı:", e);
+      if (started !== queueEpoch()) {
+        set({ discovering: false });
+        return;
+      }
       if (e instanceof SourcesUnreachable) {
         useToastStore.getState().show(t("discover.unreachable"), "error");
       }
@@ -794,13 +812,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // eskiden burada genel motora düşülüyor ve tarz kayboluyordu.
     const listId = [get().radioPlaylistId, item.playlistId].find(isRealPlaylist);
     const targetId = listId ?? DISCOVERY_ID;
+    const started = queueEpoch();
     set({ discovering: true });
     try {
       await setArtistPref(artist, PREF_MORE);
       if (!listId) set({ lockedSeedArtist: artist });
 
       const st = get();
-      const keep = st.queue.slice(0, st.queueIndex + 1);
       const recs = await recommendFor({
         playlistId: targetId,
         filters: listId ? undefined : st.discoveryFilters,
@@ -809,25 +827,30 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         excludeIds: new Set<string>([
           ...st.skippedRecIds,
           ...recommendedThisSession,
-          ...keep.map((k) => k.id),
+          ...st.queue.slice(0, st.queueIndex + 1).map((k) => k.id),
         ]),
         excludeCores: buildExcludeCores(),
         limit: TARGET_QUEUE_AHEAD,
         useYouTube: s.recYouTube,
         useLibrary: s.recLibrary,
         halfLifeDays: s.karmaHalfLifeDays,
+        record: !!listId,
       });
+      // Bu arada başka bir şey açıldıysa sonuç ona ait değildir.
+      if (started !== queueEpoch()) return;
       if (recs.length === 0) {
         useToastStore.getState().show(t("discover.moreLikeEmpty"), "info");
         return;
       }
       rememberRecs(recs);
+      if (!listId) void recordRecommended(recs);
       const items = spreadByArtist(recs).map((r) =>
         toRecItem(r, targetId)
       );
+      newQueueEpoch();
       set({
-        queue: [...keep, ...pendingUserQueued(), ...items],
-        // queueIndex DEĞİŞMEZ: çalan şarkı yerinde kalır.
+        // Beklerken şarkı geçmiş olabilir: çalanın yeri ŞİMDİ okunur.
+        queue: [...get().queue.slice(0, get().queueIndex + 1), ...pendingUserQueued(), ...items],
         radioActive: true,
         radioPlaylistId: targetId,
         ...(listId ? {} : { discoverySeedArtists: [artist] }),
@@ -853,6 +876,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
     const s = useSettingsStore.getState();
+    const started = queueEpoch();
     set({ discovering: true });
     try {
       const st = get();
@@ -867,28 +891,32 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         useYouTube: s.recYouTube,
         useLibrary: s.recLibrary,
         halfLifeDays: s.karmaHalfLifeDays,
+        record: false, // ancak gerçekten kullanılınca yazılır (aşağıda)
       });
       // Bu arada başka bir şey açıldıysa sonuç ona ait değildir.
+      if (started !== queueEpoch()) return;
       if (!get().radioActive || get().radioPlaylistId !== DISCOVERY_ID) return;
       if (recs.length === 0) {
         toast(t("queue.noOtherStyle"), "info");
         return;
       }
       rememberRecs(recs);
+      void recordRecommended(recs);
       const before = get();
       const ahead = before.queue.slice(before.queueIndex + 1);
       const styles = seedArtistsOf(recs);
       const items = spreadByArtist(recs).map((r) => toRecItem(r, DISCOVERY_ID));
-      const replaceAhead = (next: QueueItem[], over: Partial<PlayerState>) =>
+      const replaceAhead = (next: QueueItem[], over: Partial<PlayerState>): number => {
         set((x) => ({ queue: [...x.queue.slice(0, x.queueIndex + 1), ...next], ...over }));
+        return newQueueEpoch();
+      };
       // Tarz kilidi eski tarzı geri getirirdi.
-      replaceAhead([...pendingUserQueued(), ...items], {
+      const mine = replaceAhead([...pendingUserQueued(), ...items], {
         discoverySeedArtists: styles,
         lockedSeedArtist: null,
       });
       dropPrewarm();
       scheduleLoadPrefetchOnly();
-      const placed = new Set(items.map((i) => i.uid));
       toast(
         styles.length > 0
           ? t("queue.newStyle", { artists: styles.slice(0, 3).join(", ") })
@@ -897,12 +925,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         {
           label: t("player.undo"),
           fn: () => {
-            const now = get();
-            // Yeni sıradan çalmaya başladıysa ya da başka şey açıldıysa dokunma.
-            const upcoming = now.queue.slice(now.queueIndex + 1);
-            if (!upcoming.some((i) => placed.has(i.uid))) return;
-            const added = upcoming.filter((i) => !placed.has(i.uid) && !ahead.some((o) => o.uid === i.uid));
-            replaceAhead([...added.filter((i) => i.userQueued), ...ahead], {
+            // Bu arada kuyruk yeniden kurulduysa geri alınacak bir şey kalmadı.
+            if (mine !== queueEpoch()) return;
+            // Kullanıcının elle ekledikleri GÜNCEL kuyruktan alınır: o arada
+            // çalınan ikinci kez girmez, sildiği geri gelmez.
+            const own = pendingUserQueued();
+            const added = own.filter((i) => !ahead.some((o) => o.uid === i.uid));
+            const old = ahead.filter((o) => !o.userQueued || own.some((i) => i.uid === o.uid));
+            replaceAhead([...added, ...old], {
               discoverySeedArtists: before.discoverySeedArtists,
               lockedSeedArtist: before.lockedSeedArtist,
             });
@@ -923,6 +953,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   restoreState: (track, positionMs) => {
     const item = toQueueItem(track);
     detachEngine();
+    newQueueEpoch();
     set({
       queue: [item],
       queueIndex: 0,
@@ -943,6 +974,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const items = queue.map((i) => ({ ...i, uid: crypto.randomUUID() }));
     const idx = Math.min(Math.max(0, index), items.length - 1);
     detachEngine();
+    newQueueEpoch();
     set({
       queue: items,
       queueIndex: idx,
@@ -970,6 +1002,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         .filter((i) => i.isRecommendation)
         .map((i) => ({ ...i, recSource: i.recSource!, reason: { key: "rec.fromPlaylist" } }))
     );
+    newQueueEpoch();
     set({
       queue: items,
       queueIndex: idx,
