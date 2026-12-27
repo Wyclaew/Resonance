@@ -317,3 +317,19 @@ test("uzun Keşfet kuyruğu pencerelenerek ve yalnız değişince kaydedilir", a
   const pos = rows("SELECT value FROM settings WHERE key = 'playback.resumePosition'")[0];
   assert.ok(JSON.parse(pos.value).ms > 15_000);
 });
+
+test("ağ yokken önden hazırlık süreç açmaz, bağlantı gelince sürer", async () => {
+  useSettingsStore.setState({ prefetchEnabled: true });
+  net.onLine = false;
+  handlers.is_cached = () => true;
+  calls.length = 0;
+  st().playNow(track(1), [track(1), track(2), track(3)]);
+  await wait(500);
+  tick(500);
+  await wait(4000);
+  assert.equal(st().status, "playing");
+  assert.equal(countCalls("prefetch_audio") + countCalls("prewarm_urls"), 0);
+  goOnline();
+  await wait(500);
+  assert.ok(countCalls("prefetch_audio") > 0);
+});

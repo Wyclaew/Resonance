@@ -425,6 +425,19 @@ fn run_yt_dlp_timeout(
     Ok(out)
 }
 
+/// `--ignore-errors` ile yt-dlp ulaşamadığında da boş çıktı verir. "Radyosu yok"
+/// (boş sonuç) ile "internet yok" ayrılmazsa Keşfet bağlantı uyarısını hiç göstermez.
+fn require_reachable(out: &std::process::Output) -> anyhow::Result<()> {
+    if !out.stdout.is_empty() || out.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if native_dl::paths::classify(&stderr) == native_dl::paths::Failure::Network {
+        anyhow::bail!("YouTube'a ulaşılamadı: {}", stderr.trim());
+    }
+    Ok(())
+}
+
 /// InnerTube arama yolunun karşılayabildiği en büyük `limit` (tek sayfa ~20 video).
 const INNERTUBE_SEARCH_MAX: u32 = 20;
 
@@ -627,6 +640,8 @@ pub fn music_genre_pool(query: &str, limit: u32) -> anyhow::Result<Vec<SearchRes
         None,
     )?;
 
+    require_reachable(&out)?;
+
     // Aramadan yalnız ÇALMA LİSTESİ kimliklerini topla (VL öneki atılır).
     // Albüm (MPREb_) ve kanal (UC) kimlikleri bu yolla çekilemez, atlanır.
     let mut playlist_ids: Vec<String> = Vec::new();
@@ -734,6 +749,8 @@ pub fn music_radio(video_id: &str, limit: u32) -> anyhow::Result<Vec<SearchResul
         ],
         None,
     )?;
+
+    require_reachable(&out)?;
 
     let mut results = Vec::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
@@ -1654,6 +1671,25 @@ fn best_thumb(v: &serde_json::Value, id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Metinler gerçek yt-dlp 2026.12.12 çıktısıdır (ölü vekil sunucuyla üretildi).
+    #[cfg(unix)]
+    #[test]
+    fn lost_connection_is_not_an_empty_radio() {
+        use std::os::unix::process::ExitStatusExt;
+        let run = |code: i32, stdout: &str, stderr: &str| {
+            require_reachable(&std::process::Output {
+                status: std::process::ExitStatus::from_raw(code << 8),
+                stdout: stdout.into(),
+                stderr: stderr.into(),
+            })
+        };
+        let offline = "ERROR: [youtube:tab] RDAMVMx: Unable to download API page: ('Unable to connect to proxy', NewConnectionError(\"HTTPSConnection(host='x'): Failed to establish a new connection: [Errno 61] Connection refused\"))";
+        assert!(run(1, "", offline).is_err());
+        assert!(run(1, "", "ERROR: [youtube] x: Video unavailable").is_ok());
+        assert!(run(1, "{}", offline).is_ok());
+        assert!(run(0, "", "").is_ok());
+    }
 
     /// ARAMA HIZI testi (ağ ister):
     ///   cargo test --lib search_speed -- --ignored --nocapture

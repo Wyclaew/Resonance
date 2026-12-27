@@ -2,12 +2,34 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { QueueItem } from "../../types";
 import { isTauri } from "../../lib/db";
+import { isOffline } from "../../lib/net";
 import { passesStyle } from "../../lib/styleGate";
 import { premeasure } from "../../lib/loudness";
 import { useSettingsStore } from "../useSettingsStore";
 import { useAppStore } from "../useAppStore";
 import { topUpQueue } from "./feed";
 import { usePlayerStore } from "../usePlayerStore";
+
+/**
+ * Ağ yokken önden hazırlık yalnız boşa süreç açar (yt-dlp çağrı başına ~30 sn
+ * deniyor). Bağlantı gelince kaldığı yerden sürer.
+ */
+let waiting = false;
+function waitForNetwork(): boolean {
+  if (!isOffline()) return false;
+  if (!waiting) {
+    waiting = true;
+    window.addEventListener(
+      "online",
+      () => {
+        waiting = false;
+        prefetchNext();
+      },
+      { once: true }
+    );
+  }
+  return true;
+}
 
 /** Çalan dahil adresi önden çözülen şarkı sayısı. */
 const PREWARM_COUNT = 5;
@@ -31,7 +53,7 @@ const PREWARM_COUNT = 5;
  * kullanıcı play'e bastığında yine 2.5 sn beklerdi.
  */
 export function prewarmQueueUrls(): void {
-  if (!isTauri()) return;
+  if (!isTauri() || waitForNetwork()) return;
   if (!useSettingsStore.getState().prefetchEnabled) return;
   const { queue, queueIndex } = usePlayerStore.getState();
   const ids = queue
@@ -86,11 +108,13 @@ export function prefetchNext() {
   // müziğin devam etmesini sağlıyor. İstekler Rust tarafında sıraya giriyor
   // (dl_semaphore, adres çözümü tek tek ve çalma isteğinden sonra), yani 5
   // istek aynı anda ağa çıkmıyor.
+  const offline = waitForNetwork();
   for (let i = 1; i <= bufferSize; i++) {
     const item = queue[queueIndex + i];
     if (!item) break;
     if (item.source === "local") continue;
-    void prepareItem(item).then((kept) => {
+    // Ağ yokken yalnız inmiş dosyaların sesi ölçülür.
+    void (offline ? Promise.resolve(true) : prepareItem(item)).then((kept) => {
       // Sıradaki birkaç parça ÇALMADAN ölçülsün: kazanç başlarken hazır olur.
       if (kept && i <= MEASURE_AHEAD && useSettingsStore.getState().normalizeVolume) {
         void premeasure(item.id, item.sourceId);
