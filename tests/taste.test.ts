@@ -10,7 +10,7 @@ import { recordPlay } from "../src/lib/history";
 import { buildPlaylistTaste, loadPlaylistStyles, setPlaylistStyle } from "../src/lib/playlistProfile";
 import { recommendFor } from "../src/lib/playlistRadio";
 import { blockInPlaylist, LIST_PRIOR_PREFIX, snoozeSong } from "../src/lib/recBlocks";
-import { buildSignals, getRecommendations, SourcesUnreachable } from "../src/lib/recommender";
+import { buildSignals, getRecommendations, radioReason, SourcesUnreachable } from "../src/lib/recommender";
 import { setSetting } from "../src/lib/settings";
 import { buildRanker } from "../src/lib/learning";
 import { listArtistNames } from "../src/lib/artistNames";
@@ -341,4 +341,12 @@ test("büyük benzerlik tablosu her radyoda değil, altı saatte bir yeniden kur
   now += 7 * 3_600_000;
   await loadGraph();
   assert.equal(artistGraph().has("lateguest"), true);
+});
+
+test("'X sevdiğin için' yalnız X gerçekten seviliyorsa yazılır", () => {
+  assert.equal(radioReason("X", "A", true, 1.2).key, "rec.contextual");
+  assert.equal(radioReason("X", "A", true, 0).key, "rec.newDiscovery"); // filtre/deneme tohumu
+  assert.equal(radioReason("X", "A", true, -0.4).key, "rec.newDiscovery");
+  assert.equal(radioReason("X", "A", false, 1.2).key, "rec.newDiscovery");
+  assert.equal(radioReason("", "A", true, 1).key, "rec.starter");
 });

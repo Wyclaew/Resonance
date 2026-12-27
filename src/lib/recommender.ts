@@ -79,6 +79,24 @@ export function reasonText(r: RecReason | undefined, lang?: Lang): string {
   if (r.dow !== undefined) params.day = dayNameOf(lang ?? getLang(), r.dow);
   return t(r.key, params);
 }
+
+/**
+ * Radyodan gelen önerinin gerekçesi. "X sevdiğin için" yalnız X'in puanı
+ * gerçekten artıysa yazılır: tohum, filtreden ya da denemeden gelen ve hiç
+ * dinlenmemiş biri de olabilir.
+ */
+export function radioReason(
+  seed: string,
+  artist: string,
+  artistKnown: boolean,
+  seedAffinity: number
+): RecReason {
+  if (!seed) return { key: "rec.starter" };
+  return artistKnown && seedAffinity > 0
+    ? { key: "rec.contextual", seed }
+    : { key: "rec.newDiscovery", seed, artist };
+}
+
 function getLang(): Lang {
   return useSettingsStore.getState().language;
 }
@@ -520,12 +538,12 @@ async function computeRecommendations(
         recSource: "youtube",
         seedArtist: from.artist || undefined,
         isProbe: from.probe,
-        reason:
-          !from.artist
-            ? { key: "rec.starter" }
-            : signals.affinity.has(tasteArtist(r.title, r.artist))
-              ? { key: "rec.contextual", seed: from.artist, dow: curDow }
-              : { key: "rec.newDiscovery", seed: from.artist, artist: r.artist },
+        reason: radioReason(
+          from.artist,
+          r.artist,
+          signals.affinity.has(tasteArtist(r.title, r.artist)),
+          signals.affinity.get(artistKey(from.artist)) ?? 0
+        ),
       });
     }
   }
