@@ -77,10 +77,6 @@ export function contextMatch(hour: number, dow: number, curHour: number, curDow:
   return hourW * dowW;
 }
 
-export function contextWeight(hour: number, dow: number, curHour: number, curDow: number): number {
-  return CONTEXT_FLOOR + (1 - CONTEXT_FLOOR) * contextMatch(hour, dow, curHour, curDow);
-}
-
 /**
  * Dinlemenin YEREL günü. Satırda saat dilimi yok ama yerel saat var; ikisinin
  * farkı dilimi verir. UTC günü kullanılsaydı Türkiye'de gece 01:00 ile 04:00
@@ -101,8 +97,15 @@ export function buildGeneralSignals(i: SignalInput): GeneralSignals {
   const trackKarma = new Map<string, number>();
   const trackContext = new Map<string, number>();
   const evidence = new Map<string, ArtistEvidence>();
-  const match = (r: { hour: number; dow: number }) => contextMatch(r.hour, r.dow, i.hour, i.dow);
-  const weight = (r: { hour: number; dow: number }) => contextWeight(r.hour, r.dow, i.hour, i.dow);
+  // 24 × 7 olası değer var; on binlerce satırda üstel hesabı yinelemeye gerek yok.
+  const matches = new Map<number, number>();
+  const match = (r: { hour: number; dow: number }): number => {
+    const slot = r.hour * 7 + r.dow;
+    let m = matches.get(slot);
+    if (m === undefined) matches.set(slot, (m = contextMatch(r.hour, r.dow, i.hour, i.dow)));
+    return m;
+  };
+  const weight = (r: { hour: number; dow: number }) => CONTEXT_FLOOR + (1 - CONTEXT_FLOOR) * match(r);
   const noteContext = (id: string, m: number) =>
     trackContext.set(id, Math.max(trackContext.get(id) ?? 0, m));
 

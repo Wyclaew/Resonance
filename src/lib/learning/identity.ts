@@ -1,6 +1,32 @@
 // Şarkı ve sanatçı kimliği: saf metin işlemleri (docs/LEARNING.md, bölüm 1).
 
 /**
+ * Aynı girdinin sonucunu hatırlar. Her öneri hesabı aynı birkaç bin adı on binlerce
+ * satırda yeniden işliyordu; telefonda arayüzü saniyelerce durduran asıl pay buydu.
+ * Sonuç değişmez. Dolunca boşaltılır: sınırsız büyümesin.
+ */
+const REMEMBER = 20_000;
+function remembered(fn: (a: string, b: string) => string): (a: string, b: string) => string {
+  const known = new Map<string, Map<string, string>>();
+  let size = 0;
+  return (a, b) => {
+    let inner = known.get(a);
+    const hit = inner?.get(b);
+    if (hit !== undefined) return hit;
+    const value = fn(a, b);
+    if (size >= REMEMBER) {
+      known.clear();
+      size = 0;
+      inner = undefined;
+    }
+    if (!inner) known.set(a, (inner = new Map()));
+    inner.set(b, value);
+    size += 1;
+    return value;
+  };
+}
+
+/**
  * ⭐ SANATÇI ANAHTARI (v1.9.9): `tracks.artist` YouTube KANAL adıdır ve aynı
  * sanatçı birden çok yazımla geliyor (kullanıcı verisinden: "ImagineDragons" /
  * "Imagine Dragons", "League Of Legends" / "League of Legends", sonda boşluklu
@@ -12,12 +38,15 @@
  */
 const CHANNEL_SUFFIX = /(\s*-\s*topic|\s*vevo|\s+official(\s+(channel|music|artist))?|\s+resmi)\s*$/i;
 export function artistKey(raw: string): string {
-  let s = (raw ?? "").normalize("NFKC").trim();
+  return artistKeyOf(raw ?? "", "");
+}
+const artistKeyOf = remembered((raw) => {
+  let s = raw.normalize("NFKC").trim();
   for (let i = 0; i < 2; i++) s = s.replace(CHANNEL_SUFFIX, "").trim();
   // İ, I, ı → i: "ILYAS", "İlyas", "Ilyas" aynı anahtara düşsün. Elle yapılır;
   // `toLocaleLowerCase("tr")` sonucu JS motoruna göre değişebilir (Hermes).
   return s.replace(/[İIı]/g, "i").toLowerCase().replace(/[\s._-]+/g, "");
-}
+});
 
 /**
  * Gerçek sanatçı adı. YouTube Music liste girdilerinde `artist` alanı çoğu zaman
@@ -42,6 +71,9 @@ const VERSION_END = /(^|\W)(remix|mix|version|versiyon|edit|remaster(ed)?|live|o
  * Kanıt kanala, puan sanatçıya yazılırsa ikisi hiç buluşmaz.
  */
 export function tasteArtist(title: string, artist: string): string {
+  return tasteArtistOf(title, artist);
+}
+const tasteArtistOf = remembered((title, artist) => {
   const channel = artistKey(artist);
   const parts = title.split(/\s[-–—]\s/);
   if (parts.length < 2 || parts[0].trim().length < 2) return channel;
@@ -51,7 +83,7 @@ export function tasteArtist(title: string, artist: string): string {
   if (VERSION_START.test(rest) || VERSION_END.test(rest)) return channel;
   // Konuk sanatçı kimliği bölmesin: "Güneş Ft. Uzi" de Güneş'tir.
   return artistKey(parts[0].replace(/\s+(ft|feat|featuring)\.?\s.*$/i, "")) || channel;
-}
+});
 
 // Öneri havuzuna yalnızca GERÇEK şarkılar girsin: süre + başlık/kanal sezgisiyle
 // podcast/röportaj/mix/full album/livestream gibi içerikleri ele.
@@ -163,6 +195,9 @@ const STOP_WORDS = new Set([
   "music", "song", "prod", "by", "de", "la", "el",
 ]);
 export function songCore(title: string, artist: string): string {
+  return songCoreOf(title, artist);
+}
+const songCoreOf = remembered((title, artist) => {
   const clean = lower(title)
     .replace(/\(.*?\)|\[.*?\]/g, " ") // parantez/köşeli içi
     .replace(VERSION_MARKERS, " ");
@@ -190,4 +225,4 @@ export function songCore(title: string, artist: string): string {
   const core = [...new Set(words)].sort().join(" ");
   // Boş çekirdek her şarkıyı "aynı" yapardı: elenen kelimelere, sonra başlığa düş.
   return core || parts.join(" ").replace(NOT_LETTER, " ").trim() || lower(title).trim();
-}
+});
