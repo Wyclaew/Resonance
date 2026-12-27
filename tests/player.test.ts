@@ -333,3 +333,28 @@ test("ağ yokken önden hazırlık süreç açmaz, bağlantı gelince sürer", a
   await wait(500);
   assert.ok(countCalls("prefetch_audio") > 0);
 });
+
+test("sıradaki şarkının hazırlığı kısa kopmadan sonra yeniden denenir, sınırsız değil", async () => {
+  useSettingsStore.setState({ prefetchEnabled: true });
+  const tries = () => calls.filter((c) => c.cmd === "prefetch_audio" && c.args.sourceId === "v2").length;
+  let broken = true;
+  handlers.prefetch_audio = () => {
+    if (broken) throw new Error("bağlantı koptu");
+  };
+  calls.length = 0;
+  st().playNow(track(1), [track(1), track(2), track(3)]);
+  await wait(2500);
+  tick(1000);
+  assert.equal(tries(), 1);
+  broken = false;
+  await wait(21_000);
+  assert.equal(tries(), 2);
+  await wait(60_000);
+  assert.equal(tries(), 2); // hazır olunca durur
+
+  broken = true;
+  calls.length = 0;
+  st().playNow(track(1), [track(1), track(2)]);
+  await wait(120_000);
+  assert.equal(tries(), 4); // ilk deneme + 3
+});

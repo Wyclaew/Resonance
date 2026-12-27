@@ -890,11 +890,14 @@ pub async fn prefetch_audio(
     tune_dl_concurrency();
     let _permit = dl_semaphore().acquire().await; // eşzamanlılık sınırı
     let cache = audio_cache_dir(&app).map_err(|e| e.to_string())?;
-    let _ = tauri::async_runtime::spawn_blocking(move || {
+    // Hata yutulmaz: sıradaki şarkı hazırlanamadıysa arayüz yeniden dener.
+    tauri::async_runtime::spawn_blocking(move || {
         ytdlp::ensure_audio(&cache, &source_id, cookies_browser.as_deref(), true)
     })
-    .await;
-    Ok(())
+    .await
+    .map_err(|e| e.to_string())?
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// İndirilen/önbellekteki dosyayı diskten siler.

@@ -125,6 +125,33 @@ export function prefetchNext() {
 export const MEASURE_AHEAD = 2;
 
 /**
+ * Tek kısa kopma, sıradaki şarkıyı şimdiki bitene dek hazırlıksız bırakıyordu.
+ * Yalnız HEMEN sıradaki yeniden denenir ve sayı sınırlıdır: silinmiş video için
+ * şarkı boyunca süreç açılmasın.
+ */
+const RETRY_MS = 20_000;
+const MAX_RETRIES = 3;
+let retry: { uid: string; tries: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
+function retryNext(item: QueueItem): void {
+  const isNext = () => {
+    const { queue, queueIndex } = usePlayerStore.getState();
+    return queue[queueIndex + 1]?.uid === item.uid;
+  };
+  if (!isNext()) return;
+  if (retry?.uid !== item.uid) {
+    if (retry?.timer) clearTimeout(retry.timer);
+    retry = { uid: item.uid, tries: 0, timer: null };
+  }
+  const r = retry;
+  if (r.timer || r.tries >= MAX_RETRIES) return;
+  r.tries += 1;
+  r.timer = setTimeout(() => {
+    r.timer = null;
+    if (isNext()) prefetchNext();
+  }, RETRY_MS);
+}
+
+/**
  * Sıradaki parçayı indirir; tarzlı listenin ÖNERİSİYSE sesinden denetler ve
  * tarza uymuyorsa çalmadan sıradan çıkarır (lib/styleGate.ts). Elle eklenene,
  * listenin kendi şarkısına ve çalan parçaya dokunulmaz.
@@ -137,7 +164,8 @@ export async function prepareItem(item: QueueItem): Promise<boolean> {
       cookiesBrowser: useSettingsStore.getState().cookiesBrowser,
     });
   } catch {
-    return true; // indirilemedi: çalma yolu kendi çözümünü arar
+    retryNext(item);
+    return true; // sırada kalır: olmazsa çalma yolu kendi çözümünü arar
   }
   if (!item.isRecommendation || item.userQueued) return true;
   if (await passesStyle(item.playlistId, item)) return true;
