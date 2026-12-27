@@ -6,6 +6,7 @@ import { resetDb, rows, run } from "./fakes/sql";
 import { initPlayer, usePlayerStore as player } from "../src/store/usePlayerStore";
 import { useAppStore } from "../src/store/useAppStore";
 import { useSettingsStore } from "../src/store/useSettingsStore";
+import { useToastStore } from "../src/store/useToastStore";
 import type { Track } from "../src/types";
 
 mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_800_000_000_000 });
@@ -226,7 +227,7 @@ test("ağ yokken yeni Keşfet partisi kurmaya çalışmaz, çalanı bozmaz", asy
   tick(500);
   net.onLine = false;
   calls.length = 0;
-  await st().rerollDiscovery();
+  await st().changeStyle();
   await st().startDiscovery({ force: true });
   assert.equal(countCalls("music_radio"), 0);
   assert.equal(st().status, "playing");
@@ -357,4 +358,74 @@ test("sıradaki şarkının hazırlığı kısa kopmadan sonra yeniden denenir, 
   st().playNow(track(1), [track(1), track(2)]);
   await wait(120_000);
   assert.equal(tries(), 4); // ilk deneme + 3
+});
+
+/** Keşfet'i sahte radyoyla kurar; dönen: çalan parça. */
+async function startDiscover(): Promise<void> {
+  radioWorks();
+  giveListeningHistory();
+  await st().startDiscovery({ force: true });
+  await wait(500);
+}
+const offers = () => useToastStore.getState().toasts.filter((x) => x.action?.label === "Başka tarz");
+
+test("üst üste iki geçiş yalnız teklif çıkarır; kabul edilince çalan kalır, geri alınabilir", async () => {
+  await startDiscover();
+  const before = st().queue.map((q) => q.uid);
+  for (let i = 0; i < 2; i++) {
+    tick(6000);
+    st().next();
+    await wait(400);
+  }
+  assert.equal(offers().length, 1);
+  assert.deepEqual(st().queue.slice(0, before.length).map((q) => q.uid), before); // kendiliğinden değişmez
+
+  const playing = st().current!.uid;
+  const loads = countCalls("play_track");
+  const ahead = st().queue.slice(st().queueIndex + 1).map((q) => q.uid);
+  await st().changeStyle();
+  await wait(400);
+  assert.equal(st().current!.uid, playing);
+  assert.equal(countCalls("play_track"), loads); // çalan yeniden yüklenmez
+  const changed = st().queue.slice(st().queueIndex + 1).map((q) => q.uid);
+  assert.ok(changed.length > 5);
+  assert.ok(changed.every((u) => !ahead.includes(u)));
+
+  useToastStore.getState().toasts.at(-1)!.action!.fn();
+  assert.deepEqual(st().queue.slice(st().queueIndex + 1).map((q) => q.uid), ahead);
+});
+
+test("arada tutan şarkı seriyi bozar, teklif çıkmaz", async () => {
+  await wait(3_600_000 / 60); // önceki testin bildirimi kapansın
+  await startDiscover();
+  for (const ms of [6000, 190_000, 6000]) {
+    tick(ms);
+    st().next();
+    await wait(400);
+  }
+  assert.equal(offers().length, 0);
+});
+
+test("ağ yokken Keşfet diskteki şarkılardan kurulur, radyo denenmez", async () => {
+  giveListeningHistory();
+  ["Kıyı", "Pusula", "Fener", "Vapur"].forEach((name, i) =>
+    run("UPDATE tracks SET title = ? WHERE source_id = ?", name, `h${i}`));
+  net.onLine = false;
+  handlers.cache_files = () => ["h0", "h1", "h2", "h3"].map((sourceId) => ({ sourceId, bytes: 1 }));
+  handlers.is_cached = (a: { sourceId: string }) => a.sourceId !== "h3"; // yarım kalmış indirme
+  calls.length = 0;
+  await st().startDiscovery({ force: true });
+  await wait(1000);
+  assert.deepEqual(st().queue.map((q) => q.sourceId).sort(), ["h0", "h1", "h2"]);
+  assert.equal(st().radioPlaylistId, "__discovery__");
+  assert.equal(countCalls("music_radio"), 0);
+  assert.equal(rows("SELECT COUNT(*) n FROM recommendation_history")[0].n, 0);
+  assert.equal(lastCall("play_track").input.trackId, st().current!.id);
+
+  // Filtre türü garanti eder; diskte tür bilinmediği için tahmin edilmez.
+  st().setDiscoveryFilters(["rock"]);
+  const kept = st().current!.uid;
+  await st().startDiscovery({ force: true });
+  assert.equal(st().current!.uid, kept);
+  st().setDiscoveryFilters([]);
 });

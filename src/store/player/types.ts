@@ -58,7 +58,8 @@ export interface PlayerState {
   playShuffled: (tracks: Track[], playlistId?: string) => void;
   startSmartShuffle: (tracks: KarmaTrack[], playlistId: string) => Promise<void>;
   startDiscovery: (opts?: { force?: boolean }) => Promise<void>;
-  rerollDiscovery: () => Promise<void>;
+  /** Çalanı bozmadan SIRADAKİLERİ başka tohumlardan yeniden kurar. */
+  changeStyle: () => Promise<void>;
   /** "Bunu daha çok böyle": çalanı bozmadan SIRADAKİLERİ bu tarza çevirir. */
   moreLikeThis: (item: QueueItem) => Promise<void>;
   setDiscoveryFilters: (ids: string[]) => void;

@@ -16,6 +16,7 @@ import { setArtistPref, PREF_MORE } from "../lib/prefs";
 import { useSettingsStore } from "./useSettingsStore";
 import { volumeCap } from "../lib/volume";
 import { isOffline } from "../lib/net";
+import { offlineMix } from "../lib/offlineMix";
 import { useToastStore } from "./useToastStore";
 import { useAppStore } from "./useAppStore";
 import { t } from "../lib/i18n";
@@ -664,13 +665,22 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         .show(t("common.recsOff"), "info");
       return;
     }
-    // Prewarm hazırsa anında kullan; değilse taze çek.
-    let recs = takePrewarm();
-    if (!recs && isOffline()) {
+    const before = get().status;
+    // Ağ yokken hazır parti de çalınamaz (inmemiş olabilir) → diskten karışım.
+    // Filtre türü garanti eder; diskteki şarkıların türü bilinmediği için orada yok.
+    const offline = isOffline();
+    let recs = offline
+      ? get().discoveryFilters.length === 0
+        ? await offlineMix(TARGET_QUEUE_AHEAD, s.karmaHalfLifeDays).catch((e) => {
+            console.error("[resonance] çevrimdışı karışım kurulamadı:", e);
+            return [];
+          })
+        : []
+      : takePrewarm();
+    if (offline && !recs?.length) {
       useToastStore.getState().show(t("common.offline"), "info");
       return;
     }
-    const before = get().status;
     set({ discovering: true, status: "loading" });
     try {
       if (!recs) {
@@ -693,7 +703,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           useLibrary: s.recLibrary,
           halfLifeDays: s.karmaHalfLifeDays,
         });
-      } else {
+      } else if (!offline) {
         // Prewarm kayıt yapmamıştı — kullanıldığı için şimdi kaydet.
         await recordRecommended(recs);
       }
@@ -762,9 +772,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     dropPrewarm();
   },
 
-  // "Bu tarzı beğenmedim" → sırayı at, BAŞKA sanatçıların radyolarından yeni
-  // parti kur. Şu anki partiyi getiren seed sanatçıları dışlanır, böylece gelen
-  // tarz gerçekten değişir (yoksa aynı güçlü sinyaller aynı radyoları açardı).
   // ⭐ "BUNU DAHA ÇOK BÖYLE" (v1.8.2).
   //
   // Tarz kilidi zaten vardı ama TÜM partiyi yeniden kuruyor — çalan şarkı da
@@ -833,79 +840,77 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
-  rerollDiscovery: async () => {
-    if (get().discovering) return; // arka arkaya basışları yut
+  // "Başka tarz": çalan şarkı sürer, SIRADAKİLER şu anki partinin tohum
+  // sanatçıları dışından yeniden kurulur. Eski sıra tek dokunuşla geri gelir.
+  changeStyle: async () => {
+    if (get().discovering || !get().current) return;
+    const toast = useToastStore.getState().show;
     if (isOffline()) {
-      useToastStore.getState().show(t("common.offline"), "info");
+      toast(t("common.offline"), "info");
       return;
     }
     const s = useSettingsStore.getState();
     set({ discovering: true });
     try {
-      // Mevcut partiyi getiren seed sanatçılar + kuyruktaki parçalar dışlanır.
-      const prevSeeds = new Set(get().discoverySeedArtists);
+      const st = get();
+      const left = [...st.discoverySeedArtists, st.current?.seedArtist ?? ""].filter(Boolean);
       const recs = await getRecommendations({
         playlistId: DISCOVERY_ID,
-        filters: get().discoveryFilters,
-        lockedSeedArtist: get().lockedSeedArtist ?? undefined,
-        excludeIds: new Set<string>([
-          ...get().skippedRecIds,
-          ...recommendedThisSession,
-        ]),
+        filters: st.discoveryFilters,
+        excludeIds: new Set<string>([...st.skippedRecIds, ...recommendedThisSession]),
         excludeCores: buildExcludeCores(),
-        excludeSeedArtists: prevSeeds,
+        excludeSeedArtists: new Set(left.map((a) => a.toLowerCase())),
         limit: TARGET_QUEUE_AHEAD,
         useYouTube: s.recYouTube,
         useLibrary: s.recLibrary,
         halfLifeDays: s.karmaHalfLifeDays,
       });
+      // Bu arada başka bir şey açıldıysa sonuç ona ait değildir.
+      if (!get().radioActive || get().radioPlaylistId !== DISCOVERY_ID) return;
       if (recs.length === 0) {
-        useToastStore
-          .getState()
-          .show(t("queue.noOtherStyle"), "info");
-        set({ discovering: false });
+        toast(t("queue.noOtherStyle"), "info");
         return;
       }
       rememberRecs(recs);
-      const items: QueueItem[] = spreadByArtist(recs).map((r) =>
-        toRecItem(r, DISCOVERY_ID)
-      );
-      const first = items[0];
-      recordOutgoing(get(), "jump");
-      set({
-        queue: withPending(items, 0, pendingUserQueued()),
-        queueIndex: 0,
-        current: first,
-        status: "loading",
-        positionMs: 0,
-        durationMs: first.durationMs,
-        radioActive: true,
-        radioPlaylistId: DISCOVERY_ID,
-        shuffleMode: "smart",
-        discovering: false,
-        error: null,
-        discoverySeedArtists: seedArtistsOf(recs),
-      });
-      scheduleLoad(first);
-      if (isTauri()) {
-        for (const it of items.slice(1)) {
-          invoke("prefetch_audio", {
-            sourceId: it.sourceId,
-            cookiesBrowser: s.cookiesBrowser,
-          }).catch(() => {});
-        }
-      }
+      const before = get();
+      const ahead = before.queue.slice(before.queueIndex + 1);
       const styles = seedArtistsOf(recs);
-      useToastStore
-        .getState()
-        .show(
-          styles.length > 0
-            ? t("queue.newStyle", { artists: styles.join(", ") })
-            : t("queue.newBatch"),
-          "info"
-        );
+      const items = spreadByArtist(recs).map((r) => toRecItem(r, DISCOVERY_ID));
+      const replaceAhead = (next: QueueItem[], over: Partial<PlayerState>) =>
+        set((x) => ({ queue: [...x.queue.slice(0, x.queueIndex + 1), ...next], ...over }));
+      // Tarz kilidi eski tarzı geri getirirdi.
+      replaceAhead([...pendingUserQueued(), ...items], {
+        discoverySeedArtists: styles,
+        lockedSeedArtist: null,
+      });
+      dropPrewarm();
+      scheduleLoadPrefetchOnly();
+      const placed = new Set(items.map((i) => i.uid));
+      toast(
+        styles.length > 0
+          ? t("queue.newStyle", { artists: styles.slice(0, 3).join(", ") })
+          : t("queue.newBatch"),
+        "info",
+        {
+          label: t("player.undo"),
+          fn: () => {
+            const now = get();
+            // Yeni sıradan çalmaya başladıysa ya da başka şey açıldıysa dokunma.
+            const upcoming = now.queue.slice(now.queueIndex + 1);
+            if (!upcoming.some((i) => placed.has(i.uid))) return;
+            const added = upcoming.filter((i) => !placed.has(i.uid) && !ahead.some((o) => o.uid === i.uid));
+            replaceAhead([...added.filter((i) => i.userQueued), ...ahead], {
+              discoverySeedArtists: before.discoverySeedArtists,
+              lockedSeedArtist: before.lockedSeedArtist,
+            });
+            scheduleLoadPrefetchOnly();
+          },
+        }
+      );
     } catch (e) {
-      console.error("[resonance] reroll başarısız:", e);
+      console.error("[resonance] tarz değiştirilemedi:", e);
+      if (e instanceof SourcesUnreachable) toast(t("discover.unreachable"), "error");
+    } finally {
       set({ discovering: false });
     }
   },

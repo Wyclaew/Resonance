@@ -1,6 +1,7 @@
 // Öneriyle besleme: serpiştirme, sonsuz radyo, keşif hazırlığı.
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "../../lib/db";
+import { isOffline } from "../../lib/net";
 import { getRecommendations, songCore } from "../../lib/recommender";
 import type { Recommendation } from "../../lib/recommender";
 import { recommendFor } from "../../lib/playlistRadio";
@@ -115,7 +116,7 @@ export function dropPrewarm(): void {
   discoveryPrewarm = null;
 }
 export async function prewarmDiscovery() {
-  if (prewarming || discoveryPrewarm || !isTauri()) return;
+  if (prewarming || discoveryPrewarm || !isTauri() || isOffline()) return;
   const s = useSettingsStore.getState();
   if (!s.recEnabled || (!s.recYouTube && !s.recLibrary)) return;
   prewarming = true;
@@ -225,6 +226,9 @@ export async function addRecommendations(relaxed: boolean): Promise<number> {
 /** Kuyruk azaldıysa arka planda tamamla. */
 export function topUpQueue(): void {
   const { queue, queueIndex, radioActive } = usePlayerStore.getState();
+  // Ağ yokken her şarkıda sonuçsuz radyo süreçleri açılmasın; ağ dönünce ilk
+  // şarkı geçişi kuyruğu yine doldurur.
+  if (isOffline()) return;
   if (radioActive && queue.length - queueIndex - 1 < TARGET_QUEUE_AHEAD) void feedQueue();
 }
 

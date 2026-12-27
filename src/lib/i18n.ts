@@ -247,6 +247,9 @@ const tr = {
   "discover.moreLikeHint": "Çalan şarkı kalsın, sıradakiler bu tarza dönsün",
   "discover.moreLikeDone": "Sıradakiler {artist} tarzına çevrildi",
   "discover.moreLikeEmpty": "Bu tarzda yeni bir şey bulunamadı",
+  "discover.changeStyle": "Başka tarz",
+  "discover.changeStyleHint": "Çalan şarkı kalsın, sıradakiler değişsin",
+  "discover.offerStyle": "Sıradakileri değiştirelim mi?",
   "discover.saveQueue": "Listeye kaydet",
   "discover.savedName": "Keşfet",
   "discover.saveQueueDone": "{count} şarkı \"{name}\" listesine kaydedildi",
@@ -730,6 +733,7 @@ const tr = {
   "rec.blockInList": "Bu listede önerme",
   "rec.blockedInList": "{title} bu listede artık önerilmeyecek",
   "rec.dismissFailed": "Kaydedilemedi, yeniden dene",
+  "rec.offline": "Çevrimdışı: cihazındaki şarkılardan",
   "rec.starter": "Başlangıç seçkisi: dinledikçe sana göre şekillenir",
 
   // — Günler
@@ -1146,6 +1150,9 @@ const en: Record<TrKey, string> = {
   "discover.moreLikeHint": "Keep this track, steer what comes next toward it",
   "discover.moreLikeDone": "Up next is now in {artist}'s direction",
   "discover.moreLikeEmpty": "Couldn't find anything new in that style",
+  "discover.changeStyle": "Another style",
+  "discover.changeStyleHint": "Keep this track, replace what comes next",
+  "discover.offerStyle": "Change what comes next?",
   "discover.saveQueue": "Save as playlist",
   "discover.savedName": "Discover",
   "discover.saveQueueDone": "Saved {count} tracks to \"{name}\"",
@@ -1608,6 +1615,7 @@ const en: Record<TrKey, string> = {
   "rec.blockInList": "Don't suggest in this list",
   "rec.blockedInList": "{title} won't be suggested in this list",
   "rec.dismissFailed": "Couldn't save, try again",
+  "rec.offline": "Offline: from the songs on this device",
   "rec.starter": "Starter pick: it adapts as you listen",
 
   "day.0": "Sunday",
