@@ -62,6 +62,9 @@ let batch: { at: number; key: string; old: (a: string) => number; now: (a: strin
 plays.forEach((p, i) => {
   const last = sessions.get(p.device);
   const session = last && p.played_at - last.at < 45 * 60_000 ? last.id : `${p.device}|${p.played_at}`;
+  // ⚠️ GELECEK SIZINTISI: `played_at` parçadan ÇIKIŞ anıdır. Şarkı çalarken verilen
+  // oy ya da listeye ekleme kendi sonucunu tahmin ederdi → sınır, başlangıç anı.
+  const began = Math.min(p.played_at - p.ms_played, last && session === last.id ? last.at + 1 : Infinity);
   sessions.set(p.device, { at: p.played_at, id: session });
   const done = isComplete(p.ms_played, p.duration_ms);
   if (i < from || Number(p.is_rec ?? p.was_rec) !== 1 || (!done && listenSignal(p.ms_played, p.duration_ms) >= 0)) return;
@@ -70,15 +73,15 @@ plays.forEach((p, i) => {
   if (!batch || batch.key !== key || p.played_at - batch.at > 10 * 60_000) {
     const s = buildGeneralSignals({
       now: p.played_at, hour: p.hour, dow: p.dow, halfLifeDays: 30, plays: plays.slice(0, i),
-      votes: votes.slice(0, count(votes, (v) => v.created_at, p.played_at)),
-      members: members.slice(0, count(members, (m) => m.added_at, p.played_at)),
+      votes: votes.slice(0, count(votes, (v) => v.created_at, began)),
+      members: members.slice(0, count(members, (m) => m.added_at, began)),
     });
     const g = graphAt(p.played_at);
     batch = { at: p.played_at, key, old: legacyRanker(s, g.old), now: buildRanker(s, g.now).rank,
       known: (a) => (s.evidence.get(a)?.plays ?? 0) > 0 };
   }
   const a = tasteArtist(p.title, p.artist);
-  cases.push({ at: p.played_at, session, done, fresh: !batch.known(a), filtered: p.context === "filter", old: batch.old(a), now: batch.now(a) });
+  cases.push({ at: p.played_at, session, done, fresh: !batch.known(a), filtered: p.context === "filter" && !p.playlist_id, old: batch.old(a), now: batch.now(a) });
 });
 
 // ── Oturum içi ayırt etme: aynı oturumda tamamlanan, geçilenden yüksek mi? ──

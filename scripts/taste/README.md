@@ -25,13 +25,17 @@ sonrası, 1386 öneri, 167 geçilen) karar kuralı yazıldıktan sonra açıldı
 
 | Sınav dönemi | Sürüm 2 | Sürüm 3 | Fark, %95 aralık |
 |---|---|---|---|
-| Hepsi | 0,665 | 0,715 | +0,050 [+0,020, +0,084] |
-| Kanıtı olmayan sanatçı | 0,555 | 0,718 | +0,164 [+0,013, +0,296] |
-| Tanınan sanatçı | 0,683 | 0,703 | +0,020 [−0,008, +0,047] |
-| Filtreli Keşfet | 0,640 | 0,669 | +0,029 [−0,011, +0,077] |
+| Hepsi | 0,661 | 0,713 | +0,052 [+0,021, +0,086] |
+| Kanıtı olmayan sanatçı | 0,527 | 0,673 | +0,145 [−0,023, +0,276] |
+| Tanınan sanatçı | 0,680 | 0,706 | +0,026 [−0,003, +0,055] |
+| Filtreli Keşfet | 0,640 | 0,666 | +0,026 [−0,016, +0,076] |
 
-Ayar döneminde +0,038 [+0,016, +0,063]. Tek dinleyici, yalnız eski motorun önerdiği şarkılar: yeni
+Ayar döneminde +0,035 [+0,016, +0,056]. Tek dinleyici, yalnız eski motorun önerdiği şarkılar: yeni
 motorun farklı seçeceği şarkıların sonucu bu veriden bilinemez.
+
+**Düzeltme (ikinci sızıntı).** `played_at` parçadan ÇIKIŞ anıdır; ölçüm bu yüzden şarkı çalarken verilen
+oyu "önceden biliniyor" sayıyordu. Sınır artık şarkının başladığı an. Genel kazanç değişmedi (ilk ölçüm
++0,050); yeni sanatçıda ilk yazılan +0,164 [+0,013, +0,296] ise artık kesin değil.
 
 **Düzeltme: sürüm 2 tablosu iyimserdi.** Komşuluk tablosu yalnız son hâlini saklar; o ölçüm bu yüzden
 gelecekten bağ sızdırıyordu. "Kanıtı olmayan sanatçı 0,618" sayısı sızıntısız ölçümde 0,54–0,62
@@ -54,6 +58,23 @@ göstermeye yetmez. `is_rec` / `seed_artist` yazan satırlar biriktikçe yeniden
 
 **Benzetim** (12 tekrar, sürüm 3 − sürüm 2): fark 0,000 … +0,021, hiçbiri kesin değil; gerileme yok,
 etkin sanatçı sayısı %1–11 daha az.
+
+## Denenip çekirdeğe alınmayanlar (2026-12-27, ikinci tur)
+
+| Fikir | Ayar dönemi | Karar |
+|---|---|---|
+| Şarkının kendi geçmişini puana katmak | −0,014 [−0,043, +0,012] | yok |
+| Son tutanlara ses şiddeti yakınlığı | −0,013 [−0,026, +0,001] | yok |
+| Hiç tanınmayandan 0,5 düşük adayı elemek | geçiş %5,7 → %5,4 (sürüm 3'ün seçimine göre ağırlıklı) | kazanç küçük, sıradan sessizce şarkı silmek riskli: yok |
+| Filtreli Keşfet'i yalnız filtre içindeki tepkilerle sıralamak | +0,085 [+0,014, +0,142] | sınavda +0,134 [−0,051, +0,261]; önceden yazılan sınırı (−0,03) geçemedi: yok |
+
+**Filtreli Keşfet, genel zevkle sıralanınca** rastgeleye göre iki dönemde birlikte +0,168 [+0,083, +0,240]
+(402 öneri, geçiş %22; filtresizde %9). Varsayılan yine kapalı: "filtre zevkimden ayrı olsun" Eren'in
+kararı. İsteyen filtre panelinden açar.
+
+**Üst üste geçiş.** Önceki öneri tuttuysa sıradaki %9 geçiliyor; iki geçişten sonra ayar döneminde %24
+(29), sınavda %38 (24). Yaklaşık 5 oturumda bir olur. Sebep bilinmediği için sıra kendiliğinden değişmez,
+"Başka tarz" teklif edilir. Teklifin işe yaradığı ÖLÇÜLMEDİ.
 
 ## Sürüm 2 (2026-12-26)
 
