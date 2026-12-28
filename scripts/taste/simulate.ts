@@ -8,8 +8,9 @@ import {
   RANK_SHARPNESS, takeInTurns, unit, weightedOrder, type MoodRow, type PlayRow, type RecommendedRow, type VoteRow,
 } from "../../src/lib/learning";
 import { legacyNeighbors, legacyRanker } from "./legacy";
+import { artist, PER_STYLE, styleOf, STYLES, world } from "./world";
 
-const STYLES = 14, PER_STYLE = 30, SONGS = 14, DAYS = 40, BATCH = 20;
+const DAYS = 40, BATCH = 20;
 type Engine = "eski" | "yeni" | "rastgele";
 interface Persona { name: string; likes: (day: number) => number[]; strictness: number; library: number; devices: number }
 const personas: Persona[] = [
@@ -20,22 +21,6 @@ const personas: Persona[] = [
   { name: "çok geçen", likes: () => [6, 12], strictness: 1.6, library: 15, devices: 1 },
   { name: "üç cihaz", likes: () => [0, 13], strictness: 0.9, library: 15, devices: 3 },
 ];
-const artist = (s: number, k: number) => `S${s}A${k}`;
-const styleOf = (a: string) => Number(a.slice(1, a.indexOf("A")));
-
-function world(seed: string) {
-  // Radyo çoğunlukla aynı tarzdan, %25 komşu tarzdan, %10 herhangi bir yerden getirir.
-  return (from: string, call: number) => {
-    const s = styleOf(from);
-    return Array.from({ length: 50 }, (_, i) => {
-      const u = unit(seed, `${from}|${call}|${i}`), v = unit(seed, `${from}|${call}|${i}|b`), w = unit(seed, `${from}|${call}|${i}|c`);
-      const st = u < 0.65 ? s : u < 0.9 ? (s + 1) % STYLES : Math.floor(v * STYLES);
-      const a = artist(st, Math.floor(v * PER_STYLE));
-      return { id: `${a}-${Math.floor(w * SONGS)}`, artist: a };
-    });
-  };
-}
-
 function run(p: Persona, engine: Engine, seed: string) {
   const radio = world(seed);
   const plays: PlayRow[] = [], votes: VoteRow[] = [], recs = new Map<string, RecommendedRow>();

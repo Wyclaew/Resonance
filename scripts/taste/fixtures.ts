@@ -118,6 +118,12 @@ const items = Array.from({ length: 12 }, (_, k) => ({ id: `id${k}`, weight: k % 
 add("order", "order", "ağırlıklı sıra", { seed: "s", items });
 add("order", "order", "girdi ters verilince sonuç aynı", { seed: "s", items: [...items].reverse() });
 add("order", "order", "Türkçe ve emoji kimlik", { seed: "çığ", items: ["ı", "i", "İ", "ş", "🎵", ""].map((id) => ({ id, weight: 1 })) });
+// ── bekleyen öneriler ──
+const waiting = Array.from({ length: 14 }, (_, k) => ({ id: `w${k}`, weight: [0.1, 1, 6][k % 3], source: ["Alder", "Birch", "Cedar", ""][k % 4] }));
+add("order", "ahead", "uzak kısım dizilir, ilk beş yerinde", { seed: "s", keep: 5, items: waiting });
+add("order", "ahead", "elle konan ve yoklama yerinde", { seed: "s", keep: 2, items: waiting.map((x, k) => ({ ...x, fixed: k === 6 || k === 13 })) });
+add("order", "ahead", "tek kaynak: ara verilemez, sıra yine tam", { seed: "s", keep: 0, items: waiting.map((x) => ({ ...x, source: "Alder" })) });
+add("order", "ahead", "kısa sıra: dokunulmaz", { seed: "s", keep: 20, items: waiting });
 {
   // Gerçek eşitlik: aynı tohumla karması çakışan iki kimlik.
   const seen = new Map<number, string>();

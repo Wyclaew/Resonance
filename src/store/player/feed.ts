@@ -2,13 +2,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "../../lib/db";
 import { isOffline } from "../../lib/net";
-import { getRecommendations, recordRecommended, songCore } from "../../lib/recommender";
+import { sortAhead } from "../../lib/learning";
+import { currentWeight, getRecommendations, recordRecommended, songCore } from "../../lib/recommender";
+import type { QueueItem } from "../../types";
 import type { Recommendation } from "../../lib/recommender";
 import { recommendFor } from "../../lib/playlistRadio";
 import { useSettingsStore } from "../useSettingsStore";
 import { DISCOVERY_ID } from "./types";
 import { toRecItem, spreadByArtist } from "./queue";
-import { prefetchNext, prepareItem } from "./prefetch";
+import { dynamicBuffer, prefetchNext, prepareItem } from "./prefetch";
 import { usePlayerStore } from "../usePlayerStore";
 
 /**
@@ -228,16 +230,49 @@ export async function addRecommendations(relaxed: boolean): Promise<number> {
     halfLifeDays: s.karmaHalfLifeDays,
     record: !discovery, // Keşfet'te ancak kuyruğa girince yazılır (aşağıda)
   });
-  const now = usePlayerStore.getState();
   if (recs.length === 0) return 0;
+  // Filtre zevkten ayrıdır, kilitli tarzı kullanıcı seçti: ikisinde de dizilmez.
+  const weight =
+    discovery && st.discoveryFilters.length === 0 && !st.lockedSeedArtist
+      ? await currentWeight(s.karmaHalfLifeDays).catch(() => null)
+      : null;
+  const now = usePlayerStore.getState();
   // Bu arada başka bir şey açıldıysa sonuç ona ait değildir.
   if (started !== epoch || !now.radioActive || now.radioPlaylistId !== playlistId) return 0;
   rememberRecs(recs);
   if (discovery) void recordRecommended(recs);
   const items = spreadByArtist(recs).map((r) => toRecItem(r, playlistId));
-  usePlayerStore.setState((state) => ({ queue: [...state.queue, ...items] }));
+  usePlayerStore.setState((state) => {
+    const queue = [...state.queue, ...items];
+    // Beklerken tarz kilitlendiyse ya da filtre açıldıysa dizilmez.
+    const free = weight && state.discoveryFilters.length === 0 && !state.lockedSeedArtist;
+    return { queue: free ? arrangeAhead(queue, state.queueIndex, weight) : queue };
+  });
   prefetchNext();
   return items.length;
+}
+
+/** Hemen sıradaki bu kadar şarkının yeri değişmez: görüldü ve hazırlandı. */
+const KEEP_NEXT = 5;
+/**
+ * ⭐ Bekleyen önerilerin uzak kısmı, son tepkilere göre yeniden dizilir. Yoksa
+ * bugün öğrenilen ~20 şarkı sonra duyulur ve hiç sırası gelmeyenler (%44)
+ * rastgele olurdu. Şarkı eklenmez, çıkmaz; ölçüm scripts/taste/README.md.
+ */
+export function arrangeAhead(
+  queue: QueueItem[],
+  queueIndex: number,
+  weight: (t: QueueItem) => number
+): QueueItem[] {
+  const keep = queueIndex + 1 + Math.max(KEEP_NEXT, dynamicBuffer);
+  return sortAhead(queue, keep, "ahead", {
+    // `uid` yeniden açılışta değişir; parça kimliği her cihazda aynı sırayı verir.
+    id: (i) => i.id,
+    weight,
+    source: (i) => i.seedArtist ?? "",
+    fixed: (i) =>
+      !i.isRecommendation || !!i.userQueued || !!i.pinned || !!i.isProbe || i.recSource === "library",
+  });
 }
 
 /** Kuyruk azaldıysa arka planda tamamla. */

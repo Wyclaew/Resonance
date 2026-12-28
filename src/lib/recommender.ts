@@ -271,6 +271,19 @@ async function readSignals(
   };
 }
 
+/**
+ * Bekleyen bir öneri ŞU AN ne kadar uygun? Öneri seçildikten ortalama 20 şarkı
+ * sonra çalınıyor; o arada öğrenilen, yalnız yeni eklenenleri etkiliyordu.
+ * Sinyaller az önceki öneri hesabından önbellektedir.
+ */
+export async function currentWeight(
+  halfLifeDays: number
+): Promise<(t: { title: string; artist: string }) => number> {
+  const [signals] = await Promise.all([buildSignals(halfLifeDays), loadArtistPrefs(), loadGraph()]);
+  const { weight } = buildRanker(signals, artistGraph());
+  return (x) => weight(tasteArtist(x.title, x.artist)) * prefWeight(x.artist);
+}
+
 /** Bu kadar farklı tohum bulunamazsa parti başlangıç havuzuyla tamamlanır. */
 const MIN_SEEDS = 3;
 const SEED_POOL = 12;

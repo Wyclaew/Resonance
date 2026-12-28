@@ -80,6 +80,16 @@ const ops: Record<string, (c: Core, i: any) => any> = {
     order: c.weightedOrder(i.items, i.seed, (x: any) => x.id, (x: any) => x.weight).map((x: any) => x.id),
     shuffled: c.shuffledBy(i.items, i.seed, (x: any) => x.id).map((x: any) => x.id),
   }),
+  ahead: (c, i) => ({
+    order: c
+      .sortAhead(i.items, i.keep, i.seed, {
+        id: (x: any) => x.id,
+        weight: (x: any) => x.weight,
+        source: (x: any) => x.source,
+        fixed: (x: any) => !!x.fixed,
+      })
+      .map((x: any) => x.id),
+  }),
   repeat: (c, i) => c.blockedByHistory(i.rows, i.now, i.narrow),
   favorite: (c, i) => c.favoriteWeight(i),
   list: (c, i) => {

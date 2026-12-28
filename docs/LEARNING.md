@@ -95,6 +95,18 @@ daha az" ile çarpılır.
 - `takeInTurns` kaynaklardan sırayla birer parça alır. Keşfet'te parti başına sanatçı başına 1,
   listede 2 parça.
 
+### Bekleyen öneriler (`sortAhead`)
+
+Öneri seçildikten ortanca 21 şarkı sonra çalınır ve %44'ü hiç duyulmaz. Bu yüzden filtresiz
+Keşfet'te her beslemede bekleyenlerin **uzak kısmı** güncel sanatçı ağırlığıyla yeniden dizilir:
+
+- Şarkı eklenmez, çıkarılmaz. Hemen sıradaki en az 5 şarkı (önden hazırlananlar kadar) oynamaz.
+- Elle eklenen, taşınan, "Böyle devam et" / "Başka tarz" ile gelen, yoklama ve favori yerinde kalır.
+- Şans parçanın kimliğine bağlıdır (`tohum = "ahead"`): ağırlık değişmedikçe yeniden açılışta ve başka
+  cihazda da sıra aynı kalır.
+- Üst üste aynı tohum sanatçıdan gelmez (başkası varsa).
+- Filtreli Keşfet'te, kilitli tarzda ve listelerde uygulanmaz.
+
 ## 6. Tekrar (`repeat.ts`)
 
 | Öneri | Ne zaman yeniden gelebilir |

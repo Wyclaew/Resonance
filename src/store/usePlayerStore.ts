@@ -844,9 +844,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
       rememberRecs(recs);
       if (!listId) void recordRecommended(recs);
-      const items = spreadByArtist(recs).map((r) =>
-        toRecItem(r, targetId)
-      );
+      const items = spreadByArtist(recs).map((r) => ({
+        ...toRecItem(r, targetId),
+        pinned: true,
+      }));
       newQueueEpoch();
       set({
         // Beklerken şarkı geçmiş olabilir: çalanın yeri ŞİMDİ okunur.
@@ -905,7 +906,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const before = get();
       const ahead = before.queue.slice(before.queueIndex + 1);
       const styles = seedArtistsOf(recs);
-      const items = spreadByArtist(recs).map((r) => toRecItem(r, DISCOVERY_ID));
+      const items = spreadByArtist(recs).map((r) => ({ ...toRecItem(r, DISCOVERY_ID), pinned: true }));
       const replaceAhead = (next: QueueItem[], over: Partial<PlayerState>): number => {
         set((x) => ({ queue: [...x.queue.slice(0, x.queueIndex + 1), ...next], ...over }));
         return newQueueEpoch();
@@ -1200,7 +1201,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     const nq = [...queue];
     const [moved] = nq.splice(from, 1);
-    nq.splice(to, 0, moved);
+    nq.splice(to, 0, { ...moved, pinned: true });
     // ⚠️ findIndex -1 dönerse indeks BOZULUR (queue[-1] = undefined → sonraki
     // yükleme çöker). Bulunamazsa eski indekste kal.
     const found = current ? nq.findIndex((i) => i.uid === current.uid) : -1;

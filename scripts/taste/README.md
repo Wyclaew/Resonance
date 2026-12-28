@@ -76,6 +76,62 @@ kararı. İsteyen filtre panelinden açar.
 (29), sınavda %38 (24). Yaklaşık 5 oturumda bir olur. Sebep bilinmediği için sıra kendiliğinden değişmez,
 "Başka tarz" teklif edilir. Teklifin işe yaradığı ÖLÇÜLMEDİ.
 
+## Değişen oturuma ne kadar çabuk uyuyor? (2026-12-28, üçüncü tur)
+
+```
+node scripts/taste/run.mjs evaluate kopya.db    # kuyruk gecikmesi ve "aday" satırı da basılır
+node scripts/taste/run.mjs queue                # kuyruk gecikmeli kapalı döngü benzetimi
+```
+
+**Asıl gecikme öğrenmede değil kuyrukta.** Seçilen öneri ortanca 21 şarkı (yaklaşık 2,5 saat) sonra
+çalınıyor, %44'ü iki gün içinde öneri olarak hiç duyulmuyor. Yeni tepki yalnız kuyruğun sonuna eklenenleri etkiliyordu.
+
+**Alınan: bekleyenleri yeniden dizmek** (`sortAhead`, docs/LEARNING.md bölüm 5). Puan formülü aynı.
+
+| Ölçüm | Önce | Sonra | Fark, %95 aralık |
+|---|---|---|---|
+| Geçme, ayar dönemi (kaba tahmin) | %9,1 | %7,2 | −2,6 … −1,2 puan |
+| Geçme, sınav dönemi (kaba tahmin) | %9,7 | %7,5 | −3,1 … −1,4 puan |
+| Yeni sanatçı payı, sınav | %17,2 | %18,3 | |
+
+Neden kaba: tablo, duyulan şarkıları onluk dilimlere bölüp "yalnız öne dizilen %56'sı çalınsaydı" diye
+sorar (dilimin sırası, ilk şarkısında bilinenle kurulur). Hiç duyulmayanları da modelin tahminiyle sayan ayrı bir
+hesapta sınav kazancı %9,8 → %8,2'dir; yalnız 18 kuyruk dilimi vardır ve kesin sıralama varsayar, uygulanan yumuşak
+dizme daha az kazandırabilir. Gerçek kullanımdaki kazanç ÖLÇÜLMEDİ.
+
+Benzetim (24 tekrar, tamamlama farkı; etkin sanatçı sayısı):
+
+| Dinleyici | Yalnız keskinleştirme | Dizme | Sanatçı: önce / keskin / dizme |
+|---|---|---|---|
+| Zevki değişen | +0,028 ± 0,013 | +0,035 ± 0,011 | 146 / 127 / 143 |
+| Değişimden sonraki ilk 20 şarkı | +0,075 ± 0,060 | +0,088 ± 0,071 | |
+| Sabit zevk | +0,034 ± 0,012 | +0,035 ± 0,013 | 164 / 136 / 144 |
+| Soğuk başlangıç | +0,039 ± 0,010 | +0,050 ± 0,019 | 175 / 137 / 137 |
+| Her gün başka niyet | +0,015 ± 0,011 | +0,008 ± 0,016 | 234 / 207 / 230 |
+
+Keşfet'i hiç yenilemeyen dinleyicide (`YENILE=0`, 16 tekrar) kazanç küçülür: sabit zevk +0,017 ± 0,015, zevki
+değişen +0,009 ± 0,011; değişimden sonraki ilk 20 şarkıda fark yok (−0,050 ± 0,070). Bekleyen şarkı aç kalmadı.
+
+Kazancın çoğu "daha iyi bildiğini öne almak"tır; dizme bunu zevk değişince çeşitliliği daha az azaltarak yapar.
+Sabit zevkte ve soğuk başlangıçta sanatçı çeşitliliği %12–22 düşer. Günlük niyeti yakaladığı kanıtlanmadı.
+
+**Alınmayan: "az önce kendi listenden ne dinledin?"** Şimdiye kadarki en umut verici anlık sinyal. Kendi
+listesinden bitirdiği şarkılara benzerliğin etkisi zamanla sönüyor (0–24 saat 0,73 · 1–2 gün 0,39 · 3–4 gün
+0,17 · 7–8 gün 0,10, standart sapma başına), yani uzun süreli zevkin gölgesi değil.
+Ayar döneminde +0,037 [+0,011, +0,063]; önceden yazılan kural sınavda alt sınırın 0'ı geçmesiydi:
+**+0,011 [−0,013, +0,035], geçemedi.** Motorda yok; `evaluate` çıktısındaki "aday" satırı veri biriktikçe
+yeniden sınar (o satır puanı parti başına kurduğu için sayılar biraz oynar).
+
+**Diğerleri.** Geçişler kümeleniyor ama aynı tohumdan geleni ayırmıyor: bir şarkı geçildiyse aynı radyodan gelen
+%18,9, başka radyodan gelen %20,2 geçiliyor (sıradan kestirildi, 148 ve 430 çift). Yani bu veride
+geçişten hangi tarzın istenmediği okunamıyor; nedeni bilinmiyor. Son 3 günün kanıtını eklemek çapraz sınamada kazandırmadı (+0,002).
+
+**Düzeltme: sürüm 3 tablosu `GRAF=gun` ile alınmıştı.** Yeni sanatçı kazancı benzerlik tablosu günde bir
+tazelenirse +0,145 [−0,023, +0,276], her partide tazelenirse +0,164 [+0,013, +0,296]. Kesinliği değiştiren
+buydu, oy sızıntısı değil. Uygulama büyük tabloyu 6 saatte bir tazeler: sonuç sınırda sayılmalı.
+
+Sınav dönemi daha önceki turlarda da kullanıldı; bağımsız kanıt gücü her turda azalır. Yeni veri gerekir.
+
 ## Sürüm 2 (2026-12-26)
 
 ```

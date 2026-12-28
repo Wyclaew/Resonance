@@ -79,3 +79,32 @@ export function takeInTurns<T>(
   }
   return out;
 }
+
+export interface AheadRules<T> {
+  /** Sırada beklediği sürece değişmeyen kimlik: şansı da bu yüzden değişmez. */
+  id: (x: T) => string;
+  /** O anki sıralama ağırlığı (`Ranker.weight`). */
+  weight: (x: T) => number;
+  /** Öneriyi getiren tohum; üst üste aynı tohum gelmesin. Bilinmiyorsa "". */
+  source: (x: T) => string;
+  /** Yeri değişmeyecek öğe: elle eklenen, taşınan, yoklama, favori. */
+  fixed: (x: T) => boolean;
+}
+
+/**
+ * Bekleyen önerilerin UZAK kısmını güncel ağırlıkla yeniden dizer (docs/LEARNING.md,
+ * bölüm 5). Şarkı eklemez, çıkarmaz; ilk `keep` öğe ve `fixed` öğeler yerinde kalır.
+ * Şans kimliğe bağlı olduğu için ağırlığı değişmeyen öğeler kendi aralarında yer değiştirmez.
+ */
+export function sortAhead<T>(items: T[], keep: number, seed: string, rules: AheadRules<T>): T[] {
+  const slots: number[] = [];
+  for (let i = Math.max(0, keep); i < items.length; i++) if (!rules.fixed(items[i])) slots.push(i);
+  const left = weightedOrder(slots.map((i) => items[i]), seed, rules.id, rules.weight);
+  const out = [...items];
+  for (const slot of slots) {
+    const before = slot > 0 ? rules.source(out[slot - 1]) : "";
+    const other = before ? left.findIndex((x) => rules.source(x) !== before) : 0;
+    out[slot] = left.splice(Math.max(0, other), 1)[0];
+  }
+  return out;
+}

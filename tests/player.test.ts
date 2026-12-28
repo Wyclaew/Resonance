@@ -7,7 +7,9 @@ import { initPlayer, usePlayerStore as player } from "../src/store/usePlayerStor
 import { useAppStore } from "../src/store/useAppStore";
 import { useSettingsStore } from "../src/store/useSettingsStore";
 import { useToastStore } from "../src/store/useToastStore";
+import { feedQueue } from "../src/store/player/feed";
 import { blockArtist, unblockArtist } from "../src/lib/blocked";
+import { bumpTasteEpoch } from "../src/lib/tasteParams";
 import type { Track } from "../src/types";
 
 mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_800_000_000_000 });
@@ -379,7 +381,9 @@ test("üst üste iki geçiş yalnız teklif çıkarır; kabul edilince çalan ka
     await wait(400);
   }
   assert.equal(offers().length, 1);
-  assert.deepEqual(st().queue.slice(0, before.length).map((q) => q.uid), before); // kendiliğinden değişmez
+  // Kendiliğinden DEĞİŞTİRİLMEZ: aynı şarkılar durur, hemen sıradakiler yerindedir.
+  assert.ok(before.every((u) => uids().includes(u)));
+  assert.deepEqual(uids().slice(0, 6), before.slice(0, 6));
 
   const playing = st().current!.uid;
   const loads = countCalls("play_track");
@@ -589,4 +593,65 @@ test("engellenen sanatçı başka kanaldan da çevrimdışı karışıma girmez"
   await wait(500);
   assert.deepEqual(st().queue.map((q) => q.sourceId), ["h1"]);
   await unblockArtist("Can Koç");
+});
+
+/** Çalan şarkı ve `n` bekleyen öneri; `sour` olanların sanatçısı eksi oylu, ötekilerinki artı oylu. */
+async function waitingQueue(n: number, sour: (i: number) => boolean, over: (i: number) => object = () => ({})) {
+  await startDiscover();
+  for (let i = 0; i < n; i++) {
+    run(
+      `INSERT INTO tracks (id, source, source_id, title, artist, duration_ms, added_at, updated_at)
+       VALUES (?, 'youtube', ?, ?, ?, 200000, 1, 1)`,
+      `youtube:v${i}`, `v${i}`, `Voted ${i}`, `Waiting ${i}`
+    );
+    for (let k = 0; k < 3; k++) {
+      run(
+        `INSERT INTO votes (track_id, value, created_at, hour, dow, uid, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1)`,
+        `youtube:v${i}`, sour(i) ? -1 : 1, Date.now() - 1000, new Date().getHours(), new Date().getDay(), `w${i}-${k}`
+      );
+    }
+  }
+  const waiting = Array.from({ length: n }, (_, i) => ({
+    ...track(`wait${i}`), artist: `Waiting ${i}`, uid: `wait${i}`, playlistId: "__discovery__",
+    isRecommendation: true, recSource: "youtube" as const, seedArtist: `Seed ${i % 4}`, ...over(i),
+  }));
+  bumpTasteEpoch();
+  player.setState((x) => ({ queue: [x.queue[x.queueIndex], ...waiting] as never, queueIndex: 0 }));
+}
+const waitingUids = () => uids().filter((u) => u.startsWith("wait"));
+
+test("besleme bekleyen önerileri güncel zevke göre dizer; yakındakiler ve şarkı seti aynı kalır", async () => {
+  await waitingQueue(16, (i) => i < 11);
+  const before = waitingUids();
+  assert.ok((await feedQueue()) > 0);
+  const after = waitingUids();
+  assert.deepEqual(after.slice(0, 5), before.slice(0, 5), "hemen sıradaki beş şarkı oynamaz");
+  assert.deepEqual([...after].sort(), [...before].sort(), "şarkı eklenmez, kaybolmaz");
+  const place = (from: number, to: number) => {
+    const at = before.slice(from, to).map((u) => uids().indexOf(u));
+    return at.reduce((a, b) => a + b, 0) / at.length;
+  };
+  assert.ok(place(11, 16) < place(5, 11), "sevilen sanatçılar sevilmeyenlerin önüne geçmeli");
+});
+
+test("elle eklenen, taşınan ve yoklama şarkıları yeniden dizilirken yerinde kalır", async () => {
+  await waitingQueue(16, (i) => i < 11, (i) => (i === 8 ? { userQueued: true } : i === 10 ? { isProbe: true } : {}));
+  st().moveInQueue(13, 7);
+  const before = uids();
+  await feedQueue();
+  for (const i of [7, 10, 12]) assert.equal(uids()[i], before[i]);
+  assert.notDeepEqual(uids().slice(0, 17), before);
+});
+
+test("filtreli Keşfet ve kilitli tarz yeniden dizilmez", async () => {
+  for (const over of [{ discoveryFilters: ["rock"] }, { lockedSeedArtist: "Seed 1" }]) {
+    await waitingQueue(16, (i) => i < 11);
+    handlers.music_genre_pool = () => Array.from({ length: 30 }, () => track(`pool${radioSerial++}`));
+    player.setState(over as never);
+    const before = uids();
+    assert.ok((await feedQueue()) > 0);
+    assert.deepEqual(uids().slice(0, before.length), before);
+    player.setState({ discoveryFilters: [], lockedSeedArtist: null });
+    resetDb();
+  }
 });

@@ -263,6 +263,412 @@
    }
   },
   {
+   "name": "uzak kısım dizilir, ilk beş yerinde",
+   "op": "ahead",
+   "input": {
+    "seed": "s",
+    "keep": 5,
+    "items": [
+     {
+      "id": "w0",
+      "weight": 0.1,
+      "source": "Alder"
+     },
+     {
+      "id": "w1",
+      "weight": 1,
+      "source": "Birch"
+     },
+     {
+      "id": "w2",
+      "weight": 6,
+      "source": "Cedar"
+     },
+     {
+      "id": "w3",
+      "weight": 0.1,
+      "source": ""
+     },
+     {
+      "id": "w4",
+      "weight": 1,
+      "source": "Alder"
+     },
+     {
+      "id": "w5",
+      "weight": 6,
+      "source": "Birch"
+     },
+     {
+      "id": "w6",
+      "weight": 0.1,
+      "source": "Cedar"
+     },
+     {
+      "id": "w7",
+      "weight": 1,
+      "source": ""
+     },
+     {
+      "id": "w8",
+      "weight": 6,
+      "source": "Alder"
+     },
+     {
+      "id": "w9",
+      "weight": 0.1,
+      "source": "Birch"
+     },
+     {
+      "id": "w10",
+      "weight": 1,
+      "source": "Cedar"
+     },
+     {
+      "id": "w11",
+      "weight": 6,
+      "source": ""
+     },
+     {
+      "id": "w12",
+      "weight": 0.1,
+      "source": "Alder"
+     },
+     {
+      "id": "w13",
+      "weight": 1,
+      "source": "Birch"
+     }
+    ]
+   },
+   "expected": {
+    "order": [
+     "w0",
+     "w1",
+     "w2",
+     "w3",
+     "w4",
+     "w10",
+     "w11",
+     "w8",
+     "w5",
+     "w12",
+     "w7",
+     "w9",
+     "w6",
+     "w13"
+    ]
+   }
+  },
+  {
+   "name": "elle konan ve yoklama yerinde",
+   "op": "ahead",
+   "input": {
+    "seed": "s",
+    "keep": 2,
+    "items": [
+     {
+      "id": "w0",
+      "weight": 0.1,
+      "source": "Alder",
+      "fixed": false
+     },
+     {
+      "id": "w1",
+      "weight": 1,
+      "source": "Birch",
+      "fixed": false
+     },
+     {
+      "id": "w2",
+      "weight": 6,
+      "source": "Cedar",
+      "fixed": false
+     },
+     {
+      "id": "w3",
+      "weight": 0.1,
+      "source": "",
+      "fixed": false
+     },
+     {
+      "id": "w4",
+      "weight": 1,
+      "source": "Alder",
+      "fixed": false
+     },
+     {
+      "id": "w5",
+      "weight": 6,
+      "source": "Birch",
+      "fixed": false
+     },
+     {
+      "id": "w6",
+      "weight": 0.1,
+      "source": "Cedar",
+      "fixed": true
+     },
+     {
+      "id": "w7",
+      "weight": 1,
+      "source": "",
+      "fixed": false
+     },
+     {
+      "id": "w8",
+      "weight": 6,
+      "source": "Alder",
+      "fixed": false
+     },
+     {
+      "id": "w9",
+      "weight": 0.1,
+      "source": "Birch",
+      "fixed": false
+     },
+     {
+      "id": "w10",
+      "weight": 1,
+      "source": "Cedar",
+      "fixed": false
+     },
+     {
+      "id": "w11",
+      "weight": 6,
+      "source": "",
+      "fixed": false
+     },
+     {
+      "id": "w12",
+      "weight": 0.1,
+      "source": "Alder",
+      "fixed": false
+     },
+     {
+      "id": "w13",
+      "weight": 1,
+      "source": "Birch",
+      "fixed": true
+     }
+    ]
+   },
+   "expected": {
+    "order": [
+     "w0",
+     "w1",
+     "w2",
+     "w11",
+     "w10",
+     "w8",
+     "w6",
+     "w5",
+     "w12",
+     "w7",
+     "w9",
+     "w4",
+     "w3",
+     "w13"
+    ]
+   }
+  },
+  {
+   "name": "tek kaynak: ara verilemez, sıra yine tam",
+   "op": "ahead",
+   "input": {
+    "seed": "s",
+    "keep": 0,
+    "items": [
+     {
+      "id": "w0",
+      "weight": 0.1,
+      "source": "Alder"
+     },
+     {
+      "id": "w1",
+      "weight": 1,
+      "source": "Alder"
+     },
+     {
+      "id": "w2",
+      "weight": 6,
+      "source": "Alder"
+     },
+     {
+      "id": "w3",
+      "weight": 0.1,
+      "source": "Alder"
+     },
+     {
+      "id": "w4",
+      "weight": 1,
+      "source": "Alder"
+     },
+     {
+      "id": "w5",
+      "weight": 6,
+      "source": "Alder"
+     },
+     {
+      "id": "w6",
+      "weight": 0.1,
+      "source": "Alder"
+     },
+     {
+      "id": "w7",
+      "weight": 1,
+      "source": "Alder"
+     },
+     {
+      "id": "w8",
+      "weight": 6,
+      "source": "Alder"
+     },
+     {
+      "id": "w9",
+      "weight": 0.1,
+      "source": "Alder"
+     },
+     {
+      "id": "w10",
+      "weight": 1,
+      "source": "Alder"
+     },
+     {
+      "id": "w11",
+      "weight": 6,
+      "source": "Alder"
+     },
+     {
+      "id": "w12",
+      "weight": 0.1,
+      "source": "Alder"
+     },
+     {
+      "id": "w13",
+      "weight": 1,
+      "source": "Alder"
+     }
+    ]
+   },
+   "expected": {
+    "order": [
+     "w2",
+     "w10",
+     "w11",
+     "w8",
+     "w5",
+     "w12",
+     "w1",
+     "w7",
+     "w9",
+     "w13",
+     "w4",
+     "w0",
+     "w6",
+     "w3"
+    ]
+   }
+  },
+  {
+   "name": "kısa sıra: dokunulmaz",
+   "op": "ahead",
+   "input": {
+    "seed": "s",
+    "keep": 20,
+    "items": [
+     {
+      "id": "w0",
+      "weight": 0.1,
+      "source": "Alder"
+     },
+     {
+      "id": "w1",
+      "weight": 1,
+      "source": "Birch"
+     },
+     {
+      "id": "w2",
+      "weight": 6,
+      "source": "Cedar"
+     },
+     {
+      "id": "w3",
+      "weight": 0.1,
+      "source": ""
+     },
+     {
+      "id": "w4",
+      "weight": 1,
+      "source": "Alder"
+     },
+     {
+      "id": "w5",
+      "weight": 6,
+      "source": "Birch"
+     },
+     {
+      "id": "w6",
+      "weight": 0.1,
+      "source": "Cedar"
+     },
+     {
+      "id": "w7",
+      "weight": 1,
+      "source": ""
+     },
+     {
+      "id": "w8",
+      "weight": 6,
+      "source": "Alder"
+     },
+     {
+      "id": "w9",
+      "weight": 0.1,
+      "source": "Birch"
+     },
+     {
+      "id": "w10",
+      "weight": 1,
+      "source": "Cedar"
+     },
+     {
+      "id": "w11",
+      "weight": 6,
+      "source": ""
+     },
+     {
+      "id": "w12",
+      "weight": 0.1,
+      "source": "Alder"
+     },
+     {
+      "id": "w13",
+      "weight": 1,
+      "source": "Birch"
+     }
+    ]
+   },
+   "expected": {
+    "order": [
+     "w0",
+     "w1",
+     "w2",
+     "w3",
+     "w4",
+     "w5",
+     "w6",
+     "w7",
+     "w8",
+     "w9",
+     "w10",
+     "w11",
+     "w12",
+     "w13"
+    ]
+   }
+  },
+  {
    "name": "karma çakışması: küçük kimlik önde",
    "op": "order",
    "input": {
