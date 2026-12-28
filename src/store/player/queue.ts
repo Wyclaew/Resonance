@@ -33,7 +33,8 @@ export function toRecItem(r: Recommendation, playlistId: string, filtered = fals
     // bittiğinde bunlara bakıyor (bkz. recordOutgoing → recordPlay).
     seedArtist: r.seedArtist,
     isProbe: r.isProbe,
-    ...(filtered ? { filtered } : {}),
+    // `false` da yazılır: işaretsiz öğe "eski sürümün kaydı" demektir (restoreDiscovery).
+    filtered,
   };
 }
 

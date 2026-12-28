@@ -719,3 +719,11 @@ test("başka cihazın sırası devralınınca buradaki dinleme yazılır, çalma
   await wait(400);
   assert.deepEqual(listens().map((r) => r.track_id), ["youtube:vhere"]);
 });
+
+test("filtre seçilip parti gelmeden kapanınca bekleyen filtresiz şarkılar filtreli sayılmaz", async () => {
+  await startDiscover();
+  const queue = JSON.parse(JSON.stringify(st().queue));
+  st().restoreDiscovery({ queue, queueIndex: 0, positionMs: 0, seedArtists: [], filters: ["rock"] } as never);
+  assert.ok(st().queue.every((q) => q.filtered === false));
+  st().setDiscoveryFilters([]);
+});
