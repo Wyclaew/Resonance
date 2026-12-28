@@ -68,24 +68,29 @@ export async function getRecentTracks(limit = 12): Promise<Track[]> {
  *   türetilir, bkz. playlistProfile.ts).
  * @param rec parça öneri miydi? Genel zevke ne kadar sayılacağını belirler
  *   (tasteCore.ts `playWeight`).
+ * @param heardAt en son ne zaman çaldığı. Gece duraklatılıp sabah geçilen şarkı
+ *   sabahın dinlemesi değildir. `updated_at` yine ŞİMDİ'dir: geçmiş yazılsaydı
+ *   satır senkronun su terazisinin altında kalır, buluta hiç çıkmazdı.
  */
 export async function recordPlay(
   track: Track,
   msPlayed: number,
   context: string | null = null,
   playlistId: string | null = null,
-  rec: { isRec: boolean; seedArtist?: string } = { isRec: false }
+  rec: { isRec: boolean; seedArtist?: string } = { isRec: false },
+  heardAt: number = Date.now()
 ): Promise<void> {
   if (!isTauri() || msPlayed < 1000) return;
   try {
     await ensureTrack(track);
     const db = await getDb();
-    const d = new Date();
+    const now = Date.now();
+    const d = new Date(Math.min(heardAt, now));
     await db.execute(
       `INSERT INTO play_history
          (track_id, played_at, ms_played, hour, dow, uid, device_id, context,
           playlist_id, is_rec, seed_artist, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $2)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         track.id,
         d.getTime(),
@@ -98,6 +103,7 @@ export async function recordPlay(
         playlistId,
         rec.isRec ? 1 : 0,
         (rec.isRec && rec.seedArtist) || null,
+        now,
       ]
     );
     notifyLocalChange();

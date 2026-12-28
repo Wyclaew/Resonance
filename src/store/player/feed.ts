@@ -135,12 +135,12 @@ export async function prewarmDiscovery() {
   const s = useSettingsStore.getState();
   if (!s.recEnabled || (!s.recYouTube && !s.recLibrary)) return;
   prewarming = true;
+  const { discoveryFilters: filters, lockedSeedArtist: locked } = usePlayerStore.getState();
   try {
     const recs = await getRecommendations({
       playlistId: DISCOVERY_ID,
-      filters: usePlayerStore.getState().discoveryFilters,
-      lockedSeedArtist:
-        usePlayerStore.getState().lockedSeedArtist ?? undefined,
+      filters,
+      lockedSeedArtist: locked ?? undefined,
       excludeIds: new Set(recommendedThisSession),
       excludeCores: buildExcludeCores(),
       limit: 20,
@@ -149,6 +149,9 @@ export async function prewarmDiscovery() {
       halfLifeDays: s.karmaHalfLifeDays,
       record: false, // kullanılana kadar geçmişe yazma
     });
+    // Hazırlanırken filtre ya da tarz değiştiyse bu parti artık yanlış türdendir.
+    const now = usePlayerStore.getState();
+    if (now.discoveryFilters !== filters || now.lockedSeedArtist !== locked) return;
     if (recs.length > 0) {
       discoveryPrewarm = recs;
       // İlk şarkıyı indirmeye başla → buton anında tepki versin.
@@ -241,7 +244,8 @@ export async function addRecommendations(relaxed: boolean): Promise<number> {
   if (started !== epoch || !now.radioActive || now.radioPlaylistId !== playlistId) return 0;
   rememberRecs(recs);
   if (discovery) void recordRecommended(recs);
-  const items = spreadByArtist(recs).map((r) => toRecItem(r, playlistId));
+  const filtered = discovery && st.discoveryFilters.length > 0;
+  const items = spreadByArtist(recs).map((r) => toRecItem(r, playlistId, filtered));
   usePlayerStore.setState((state) => {
     const queue = [...state.queue, ...items];
     // Beklerken tarz kilitlendiyse ya da filtre açıldıysa dizilmez.

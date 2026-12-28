@@ -338,7 +338,7 @@
     "virtualList": false,
     "isRec": false
    },
-   "expected": "filter"
+   "expected": null
   },
   {
    "name": "bağlam 1001",
@@ -360,7 +360,7 @@
     "virtualList": true,
     "isRec": false
    },
-   "expected": "filter"
+   "expected": "list"
   },
   {
    "name": "bağlam 1011",

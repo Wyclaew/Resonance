@@ -41,7 +41,7 @@ export interface Settings {
   /** En çok dinlenen kaç şarkı otomatik indirilsin (çevrimdışı). 0 = kapalı. */
   autoDownloadTop: number;
   resumeState: string; // son çalan şarkı + pozisyon (JSON) — kaldığın yerden devam
-  resumePosition: string; // {id, ms}: çalarken sık yazılan küçük konum kaydı
+  resumePosition: string; // {id, ms, at}: çalarken sık yazılan küçük konum kaydı
   /** Mini oynatıcının son konumu + boyu (JSON). YERELDE kalır (senkron dışı). */
   miniGeometry: string;
   /** Filtreli Keşfet'te zevk karışımı: 0 = yalnız filtre, 1 = zevkimle karıştır (v1.9.8). */

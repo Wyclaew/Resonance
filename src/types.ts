@@ -69,6 +69,9 @@ export interface QueueItem extends Track {
   /** Kullanıcı "Sıradakine / Sıraya ekle" ile koydu — kuyruk yeniden
    *  kurulurken (yeni liste, yeni keşif, karıştırma) KORUNUR. */
   userQueued?: boolean;
+  /** Filtreli Keşfet'in getirdiği öneri. Şarkıyla birlikte durur: çıkıştaki
+   *  filtre, şarkıyı getiren filtre olmayabilir. */
+  filtered?: boolean;
   /** Yerini kullanıcı belirledi (taşıdı ya da "Başka tarz" istedi): bekleyen
    *  öneriler yeniden dizilirken yerinde kalır (store/player/feed.ts). */
   pinned?: boolean;

@@ -32,7 +32,7 @@ import {
 } from "./player/queue";
 import { persistVolume, persistPlaybackState } from "./player/persist";
 import { scheduleLoadPrefetchOnly, prefetchNext } from "./player/prefetch";
-import { notePrev, recordOutgoing } from "./player/listening";
+import { noteHeard, notePrev, recordOutgoing } from "./player/listening";
 import {
   fetchAndInterleave,
   buildExcludeCores,
@@ -676,6 +676,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // Bekleme başlamadan işaretlenir: ikinci basış aynı işi tekrar başlatmasın.
     const offline = isOffline();
     const started = queueEpoch();
+    const filters = get().discoveryFilters;
     set({ discovering: true });
     let recs = offline
       ? get().discoveryFilters.length === 0
@@ -699,7 +700,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       if (!recs) {
         recs = await getRecommendations({
           playlistId: DISCOVERY_ID,
-          filters: get().discoveryFilters,
+          filters,
           lockedSeedArtist: get().lockedSeedArtist ?? undefined,
           // Bir önceki partinin seed sanatçılarını dışla → ardışık partiler
           // aynı sanatçı kümesinden beslenmesin ("hep aynı sanatçılar").
@@ -733,7 +734,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       if (!offline) void recordRecommended(recs);
       // Çeşitlilik: arka arkaya aynı sanatçı gelmesin.
       const items: QueueItem[] = spreadByArtist(recs).map((r) =>
-        toRecItem(r, DISCOVERY_ID)
+        toRecItem(r, DISCOVERY_ID, filters.length > 0)
       );
       const first = items[0];
       recordOutgoing(get(), "jump");
@@ -845,7 +846,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       rememberRecs(recs);
       if (!listId) void recordRecommended(recs);
       const items = spreadByArtist(recs).map((r) => ({
-        ...toRecItem(r, targetId),
+        ...toRecItem(r, targetId, !listId && st.discoveryFilters.length > 0),
         pinned: true,
       }));
       newQueueEpoch();
@@ -906,7 +907,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const before = get();
       const ahead = before.queue.slice(before.queueIndex + 1);
       const styles = seedArtistsOf(recs);
-      const items = spreadByArtist(recs).map((r) => ({ ...toRecItem(r, DISCOVERY_ID), pinned: true }));
+      const items = spreadByArtist(recs).map((r) => ({
+        ...toRecItem(r, DISCOVERY_ID, st.discoveryFilters.length > 0),
+        pinned: true,
+      }));
       const replaceAhead = (next: QueueItem[], over: Partial<PlayerState>): number => {
         set((x) => ({ queue: [...x.queue.slice(0, x.queueIndex + 1), ...next], ...over }));
         return newQueueEpoch();
@@ -974,6 +978,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (queue.length === 0) return;
     const items = queue.map((i) => ({ ...i, uid: crypto.randomUUID() }));
     const idx = Math.min(Math.max(0, index), items.length - 1);
+    // Başka cihazdan devralınca burada çalan şarkının dinlemesi kayboluyordu.
+    recordOutgoing(get(), "jump");
     detachEngine();
     newQueueEpoch();
     set({
@@ -993,8 +999,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const items: QueueItem[] = state.queue.map((it) => ({
       ...it,
       uid: crypto.randomUUID(),
+      // Eski sürümün kaydettiği kuyrukta işaret yoktur.
+      filtered: it.filtered ?? (!!it.isRecommendation && !!state.filters?.length),
     }));
     if (items.length === 0) return;
+    recordOutgoing(get(), "jump");
     const idx = Math.min(Math.max(0, state.queueIndex), items.length - 1);
     const first = items[idx];
     detachEngine();
@@ -1338,6 +1347,7 @@ export async function initPlayer() {
       if (duration_ms > 0) patch.durationMs = duration_ms;
       if (playing) {
         patch.status = "playing";
+        if (s.current) noteHeard(s.current.uid);
         notePlaying(); // başarılı çalma → hata sayaçlarını sıfırla
       } else {
         clearTimeout(loadWatchdog);

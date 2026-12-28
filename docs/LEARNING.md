@@ -37,6 +37,13 @@ hiç yüklenmeyen parça 0 verir.
 | Bilerek "sonraki" | evet | öneriyse | öneriyse ve 20 sn / %30 altındaysa |
 | Sonuna geldi | evet | öneriyse | hayır |
 
+Satırın saati şarkının **en son çaldığı** andır, bırakıldığı an değil: gece duraklatılıp sabah geçilen
+şarkı gecenin dinlemesidir. `updated_at` ise yazıldığı andır (senkron buna bakar). `context`, şarkıyı getiren
+filtreye göre yazılır; çıkışta seçili olan filtreye göre değil. Devralınıp bu cihazda hiç çalmayan şarkı yazılmaz.
+
+`ms_played` bırakılan **konumdur**, geçen süre değil: ileri sarılan kısım da sayılır. Eski kayıtlarda konumu
+geçen süreden belirgin uzun satırlar var, ama son aylarda ~%1; tanım bu yüzden değişmedi.
+
 Beğeni sinyali: 5 sn altı −0,35 · %15 altı −0,25 · %40 üstü +0,15 · %70 üstü +0,4.
 "Tamamlandı" %70 üstüdür.
 
@@ -47,7 +54,7 @@ Genel zevke ağırlık (`playWeight`):
 | Kendi şarkın, herhangi bir listede | 0 |
 | Arayıp çaldığın | 1 |
 | Öneri (Keşfet ya da tarzsız liste) | 1 |
-| Filtreli Keşfet | 0,2 |
+| Filtreli Keşfet'in önerisi | 0,2 |
 | Tarzı atanmış ve yalıtılmış listede tutan / geçilen öneri | 0,5 / 0 |
 | Eski satır (`is_rec` yok) | Son 2 günde önerildiyse öneri; bir listedeyse 0; değilse 1 |
 

@@ -4,6 +4,7 @@ import { publishNowPlaying } from "../../lib/nowPlaying";
 import { publishDeviceQueue } from "../../lib/deviceQueue";
 import { queueWindow } from "../../lib/advance";
 import { useSettingsStore } from "../useSettingsStore";
+import { heardAt } from "./listening";
 import { DISCOVERY_ID } from "./types";
 import { usePlayerStore } from "../usePlayerStore";
 
@@ -77,7 +78,7 @@ export function persistPlaybackState(force = false) {
   }
   void settings.update(
     "resumePosition",
-    JSON.stringify({ id: c.id, ms: Math.floor(st.positionMs) })
+    JSON.stringify({ id: c.id, ms: Math.floor(st.positionMs), at: heardAt(c.uid) })
   );
 
   // ⭐ Aynı durumu BULUTA da yaz (lib/deviceQueue.ts). resumeState cihaza özel

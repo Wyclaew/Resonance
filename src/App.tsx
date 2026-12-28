@@ -35,6 +35,7 @@ import {
   prewarmDiscovery,
   prewarmQueueUrls,
 } from "./store/usePlayerStore";
+import { noteHeard } from "./store/player/listening";
 import HomeView from "./views/HomeView";
 import DiscoverView from "./views/DiscoverView";
 import SearchView from "./views/SearchView";
@@ -410,6 +411,10 @@ function MainApp() {
                 } else if (r.track?.id) {
                   usePlayerStore.getState().restoreState(r.track, r.positionMs || 0);
                 }
+                // Kapanmadan önce dinlenen kısım, çıkışta kendi saatiyle yazılsın.
+                const back = usePlayerStore.getState().current;
+                // `null`: burada hiç çalmadı (devralınmış). Alan yoksa eski sürümün kaydıdır.
+                if (back && pos?.id === back.id && pos.at !== null) noteHeard(back.uid, pos.at);
               } catch {
                 /* bozuk resume state — yoksay */
               }

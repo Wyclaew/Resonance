@@ -655,3 +655,67 @@ test("filtreli Keşfet ve kilitli tarz yeniden dizilmez", async () => {
     resetDb();
   }
 });
+
+const listens = () => rows("SELECT track_id, context, is_rec, ms_played, played_at, hour, updated_at FROM play_history ORDER BY id");
+
+test("dinleme, şarkıyı getiren filtreyle yazılır; çıkıştaki filtreyle değil", async () => {
+  await startDiscover();
+  tick(60_000);
+  st().setDiscoveryFilters(["rock"]); // filtre seçildi, şarkı filtresiz gelmişti
+  handlers.music_genre_pool = () => Array.from({ length: 30 }, () => track(`pool${radioSerial++}`));
+  await st().startDiscovery({ force: true });
+  await wait(400);
+  assert.deepEqual(listens().map((r) => r.context), [null]);
+  tick(60_000);
+  st().setDiscoveryFilters([]); // tersi: filtrenin şarkısı filtre kalkınca çıkar
+  st().next();
+  await wait(400);
+  assert.deepEqual(listens().map((r) => r.context), [null, "filter"]);
+});
+
+test("filtreli Keşfet'te elle açılan şarkı filtre dinlemesi sayılmaz", async () => {
+  st().setDiscoveryFilters(["rock"]);
+  handlers.music_genre_pool = () => Array.from({ length: 30 }, () => track(`pool${radioSerial++}`));
+  radioWorks();
+  await st().startDiscovery({ force: true });
+  await wait(400);
+  st().playNext(track("mine"));
+  await wait(200);
+  st().next();
+  await wait(400);
+  tick(150_000);
+  st().next();
+  await wait(400);
+  const mine = listens().find((r) => r.track_id === "youtube:vmine")!;
+  assert.equal(mine.context, null);
+  assert.equal(mine.is_rec, 0);
+  st().setDiscoveryFilters([]);
+});
+
+test("gece duraklatılıp sabah geçilen şarkı gecenin dinlemesidir, buluta yine çıkar", async () => {
+  st().playNow(track("night"), [track("night"), track("day")]);
+  await wait(400);
+  tick(150_000);
+  const night = Date.now();
+  st().pause();
+  mock.timers.setTime(night + 9 * 3_600_000);
+  st().next();
+  await wait(400);
+  const [r] = listens();
+  assert.ok(Math.abs(r.played_at - night) < 1000);
+  assert.equal(r.hour, new Date(night).getHours());
+  assert.ok(r.updated_at >= night + 9 * 3_600_000);
+});
+
+test("başka cihazın sırası devralınınca buradaki dinleme yazılır, çalmayan şarkı yazılmaz", async () => {
+  st().playNow(track("here"), [track("here")]);
+  await wait(400);
+  tick(150_000);
+  const queue = ["far1", "far2"].map((n) => ({ ...track(n), uid: n }));
+  st().restoreQueue(queue, 0, 90_000);
+  await wait(400);
+  assert.deepEqual(listens().map((r) => r.track_id), ["youtube:vhere"]);
+  st().jumpTo(1);
+  await wait(400);
+  assert.deepEqual(listens().map((r) => r.track_id), ["youtube:vhere"]);
+});

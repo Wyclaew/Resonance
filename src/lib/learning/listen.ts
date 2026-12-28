@@ -157,13 +157,16 @@ export function classifyExit(i: ExitInput): ExitVerdict {
   };
 }
 
-/** `play_history.context`: filtre ya da yalıtılmış liste → 'filter', sanal liste → 'list'. */
+/**
+ * `play_history.context`: filtrenin seçtiği ya da yalıtılmış liste → 'filter', sanal
+ * liste → 'list'. Filtreli Keşfet'te elle açılan şarkıyı filtre değil sen seçtin.
+ */
 export function listenContext(i: {
   filteredDiscovery: boolean;
   isolatedList: boolean;
   virtualList: boolean;
   isRec: boolean;
 }): "filter" | "list" | null {
-  if (i.filteredDiscovery || i.isolatedList) return "filter";
+  if ((i.filteredDiscovery && i.isRec) || i.isolatedList) return "filter";
   return i.virtualList && !i.isRec ? "list" : null;
 }

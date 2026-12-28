@@ -43,6 +43,13 @@ export function notePrev(): void {
   lastPrevAt = Date.now();
 }
 
+let heard: { uid: string; at: number } | null = null;
+/** Şarkı bu cihazda en son ne zaman gerçekten çaldı? */
+export function noteHeard(uid: string, at: number = Date.now()): void {
+  heard = { uid, at };
+}
+export const heardAt = (uid: string): number | null => (heard?.uid === uid ? heard.at : null);
+
 /**
  * Neyin yazılacağına ortak çekirdek karar verir (learning/listen.ts
  * `classifyExit`): yanlış tuş, gezinme ve çalma hatası zevk sinyali değildir.
@@ -52,9 +59,12 @@ export function recordOutgoing(s: PlayerState, reason: ExitReason): void {
   if (!cur) return;
   // Haftalık Keşif de öneridir: liste gibi çalınır ama şarkıları motor seçti.
   const isRec = !!cur.isRecommendation || cur.playlistId === WEEKLY_ID;
+  // Devralınmış ama burada hiç çalmamış şarkının konumu başka cihazın dinlemesidir.
+  const at = heardAt(cur.uid);
+  heard = null; // öneri beklenirken ikinci basış aynı dinlemeyi yeniden yazmasın
   const verdict = classifyExit({
     reason,
-    positionMs: s.positionMs,
+    positionMs: at === null ? 0 : s.positionMs,
     durationMs: s.durationMs,
     sincePrevMs: lastPrevAt === null ? null : Date.now() - lastPrevAt,
     isRec: !!cur.isRecommendation,
@@ -64,16 +74,13 @@ export function recordOutgoing(s: PlayerState, reason: ExitReason): void {
     // buradan türetir.
     const listId = isRealPlaylist(cur.playlistId) ? cur.playlistId : null;
     const context = listenContext({
-      filteredDiscovery:
-        s.radioActive && s.radioPlaylistId === DISCOVERY_ID && s.discoveryFilters.length > 0,
+      filteredDiscovery: !!cur.filtered,
       isolatedList: !!listId && getPlaylistStyle(listId).isolate,
       virtualList: !!cur.playlistId && cur.playlistId !== DISCOVERY_ID,
       isRec,
     });
-    void recordPlay(cur, s.positionMs, context, listId, {
-      isRec,
-      seedArtist: cur.seedArtist,
-    }).then(() => (verdict.mood ? loadMood() : undefined));
+    const rec = { isRec, seedArtist: cur.seedArtist };
+    void recordPlay(cur, s.positionMs, context, listId, rec, at ?? undefined).then(() => (verdict.mood ? loadMood() : undefined));
     if (listId) invalidatePlaylistTaste(listId);
   }
   noteSkips(s, verdict);

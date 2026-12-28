@@ -21,7 +21,7 @@ export function weightedShuffle(tracks: KarmaTrack[]): KarmaTrack[] {
 }
 
 // Bir öneriyi kuyruk öğesine çevir (araya serpiştirme + keşif için ortak).
-export function toRecItem(r: Recommendation, playlistId: string): QueueItem {
+export function toRecItem(r: Recommendation, playlistId: string, filtered = false): QueueItem {
   return {
     ...r,
     uid: crypto.randomUUID(),
@@ -33,6 +33,7 @@ export function toRecItem(r: Recommendation, playlistId: string): QueueItem {
     // bittiğinde bunlara bakıyor (bkz. recordOutgoing → recordPlay).
     seedArtist: r.seedArtist,
     isProbe: r.isProbe,
+    ...(filtered ? { filtered } : {}),
   };
 }
 
