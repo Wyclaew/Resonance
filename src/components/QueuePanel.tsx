@@ -34,7 +34,8 @@ export default function QueuePanel() {
   const radioPlaylistId = usePlayerStore((s) => s.radioPlaylistId);
   const inDiscovery = radioPlaylistId === DISCOVERY_ID;
 
-  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  // Kimlik, konum değil: sürüklerken gelen besleme bekleyenleri yeniden dizebilir.
+  const [dragUid, setDragUid] = useState<string | null>(null);
   const [overIdx, setOverIdx] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const refreshPlaylists = usePlaylistStore((s) => s.refresh);
@@ -63,8 +64,9 @@ export default function QueuePanel() {
     .filter(({ idx }) => idx > queueIndex);
 
   function onDrop(toIdx: number) {
-    if (dragIdx !== null && dragIdx !== toIdx) moveInQueue(dragIdx, toIdx);
-    setDragIdx(null);
+    const from = queue.findIndex((q) => q.uid === dragUid);
+    if (from >= 0 && from !== toIdx) moveInQueue(from, toIdx);
+    setDragUid(null);
     setOverIdx(null);
   }
 
@@ -170,20 +172,20 @@ export default function QueuePanel() {
           <div
             key={item.uid}
             draggable
-            onDragStart={() => setDragIdx(idx)}
+            onDragStart={() => setDragUid(item.uid)}
             onDragOver={(e) => {
               e.preventDefault();
               setOverIdx(idx);
             }}
             onDrop={() => onDrop(idx)}
             onDragEnd={() => {
-              setDragIdx(null);
+              setDragUid(null);
               setOverIdx(null);
             }}
             onDoubleClick={() => jumpTo(idx)}
             className={`group grid grid-cols-[1.25rem_2.25rem_1fr_auto] items-center gap-2.5 rounded-md px-2 py-1.5 transition-colors hover:bg-surface ${
-              dragIdx === idx ? "opacity-40" : ""
-            } ${overIdx === idx && dragIdx !== idx ? "bg-surface-2" : ""}`}
+              dragUid === item.uid ? "opacity-40" : ""
+            } ${overIdx === idx && dragUid !== item.uid ? "bg-surface-2" : ""}`}
           >
             <GripVertical
               size={14}
