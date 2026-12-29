@@ -952,6 +952,42 @@ pub fn cache_files(app: AppHandle) -> Vec<CacheFile> {
     out
 }
 
+
+/// Inspect only selected downloaded cache files. No URLs, no audio export.
+#[tauri::command]
+pub async fn scan_download_quality(app: AppHandle, source_ids: Vec<String>) -> Result<Vec<(String, crate::audio_quality::Report)>, String> {
+    let cache = audio_cache_dir(&app).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        source_ids.into_iter().filter(|id| ytdlp::is_valid_video_id(id)).map(|id| {
+            let p = ytdlp::find_cached(&cache, &id);
+            let report = crate::audio_quality::report(p.as_deref());
+            (id, report)
+        }).collect()
+    }).await.map_err(|e| e.to_string())
+}
+
+/// Replace cached ADTS only with a local file selected by the user; never
+/// transcode to a higher bitrate or obtain audio from an external source.
+#[tauri::command]
+pub async fn replace_download_local_aac(app: AppHandle, audio: State<'_, AudioHandle>, source_id: String, local_path: String) -> Result<crate::audio_quality::Metadata, String> {
+    if !ytdlp::is_valid_video_id(&source_id) { return Err("Invalid track".into()); }
+    let cache = audio_cache_dir(&app).map_err(|e| e.to_string())?;
+    let active = audio.shared.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let lock = ytdlp::inflight_lock(&source_id);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if active.track_id.lock().map_err(|e| e.to_string())?.as_deref().map(|id| id.ends_with(&format!(":{source_id}"))).unwrap_or(false) {
+            return Err("Stop or change the current track before replacing".into());
+        }
+        let old = ytdlp::find_cached(&cache, &source_id).ok_or("Missing cached file")?;
+        let source = Path::new(&local_path);
+        if old.extension().and_then(|e| e.to_str()) != Some("aac") || source.extension().and_then(|e| e.to_str()).map(|s| s.eq_ignore_ascii_case("aac")) != Some(true) {
+            return Err("Only local ADTS AAC replacement is supported".into());
+        }
+        crate::audio_quality::replace_with_local(&old, source, ytdlp::validate_local_aac).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
+}
+
 /// ⭐ ÖNBELLEK BUDAMA (LRU) — otomatik boyut sınırı.
 ///
 /// SORUN: çalma sırasında inen her şarkı diske yazılıyor ama `cache` TABLOSUNA

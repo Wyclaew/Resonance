@@ -18,7 +18,7 @@ pub use prepare::{ensure_audio, prepare_audio, prewarm_urls, Prepared, Purpose};
 // .src dosyasına yazıp birbirini bozuyordu (HTTP 416, "no such file",
 // "invalid data"). Video başına tek kilit → ilk indirir, diğerleri bekleyip
 // hazır dosyayı bulur.
-fn inflight_lock(video_id: &str) -> Arc<Mutex<()>> {
+pub(crate) fn inflight_lock(video_id: &str) -> Arc<Mutex<()>> {
     static MAP: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
     let map = MAP.get_or_init(|| Mutex::new(HashMap::new()));
     // ⚠️ `unwrap()` DEĞİL: kilit tutulurken bir indirme panikleyince mutex
@@ -1629,7 +1629,7 @@ pub fn is_cached_file(cache_dir: &Path, video_id: &str) -> bool {
     find_cached(cache_dir, video_id).is_some()
 }
 
-fn find_cached(cache_dir: &Path, video_id: &str) -> Option<PathBuf> {
+pub(crate) fn find_cached(cache_dir: &Path, video_id: &str) -> Option<PathBuf> {
     if !is_valid_video_id(video_id) {
         return None;
     }
@@ -1820,5 +1820,17 @@ mod input_guard_tests {
         ] {
             assert!(playlist_url(ok).unwrap().starts_with("https://"), "{ok}");
         }
+    }
+}
+
+/// Validate an explicitly selected local AAC file. Never resolve a URL or
+/// enable network protocols; reject even a single decode error.
+pub(crate) fn validate_local_aac(path: &Path) -> std::io::Result<()> {
+    let mut cmd = ffmpeg();
+    cmd.args(["-v", "error", "-xerror", "-protocol_whitelist", "file,pipe", "-f", "aac", "-i"])
+        .arg(path).args(["-vn", "-f", "null", "-"]);
+    let out = output_timeout(cmd, 120)?;
+    if out.status.success() { Ok(()) } else {
+        Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid AAC replacement"))
     }
 }

@@ -32,7 +32,8 @@ import { useSettingsStore } from "../store/useSettingsStore";
 import { useT, type TrKey } from "../lib/i18n";
 import { useLibraryStore } from "../store/useLibraryStore";
 import { usePlaylistStore } from "../store/usePlaylistStore";
-import { isTauri } from "../lib/db";
+import { getDb, isTauri } from "../lib/db";
+import { open, confirm } from "@tauri-apps/plugin-dialog";
 import { buildBackupJson } from "../lib/backupExport";
 import { formatBytes } from "../lib/format";
 import {
@@ -642,6 +643,99 @@ function PlaybackSettings() {
   );
 }
 
+interface AudioQualityMetadata {
+  bitrateKbps: number;
+  coreSampleRate: number;
+  channelsConfig: number;
+  durationMs: number;
+  bytes: number;
+}
+type AudioQualityStatus = "low" | "medium" | "normal" | "unknown" | "missing";
+type AudioQualityReport = [string, { status: AudioQualityStatus; metadata: AudioQualityMetadata | null }];
+const qualityStatusKeys: Record<AudioQualityStatus, TrKey> = {
+  low: "settings.auditLow", medium: "settings.auditMedium", normal: "settings.auditNormal",
+  unknown: "settings.auditUnknown", missing: "settings.auditMissing",
+};
+function DownloadQualityAudit({ onChanged }: { onChanged: () => Promise<void> }) {
+  const t = useT();
+  const downloads = useLibraryStore((st) => st.downloads);
+  const ready = useLibraryStore((st) => st.ready);
+  const [rows, setRows] = useState<AudioQualityReport[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  async function scan() {
+    setBusy(true);
+    setMessage("");
+    try {
+      const sourceIds = [...new Set(downloads.filter(d => d.source === "youtube").map(d => d.sourceId))];
+      setRows(await invoke<AudioQualityReport[]>("scan_download_quality", { sourceIds }));
+    } catch {
+      setMessage(t("settings.auditFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function replace(id: string) {
+    setBusy(true);
+    setMessage("");
+    try {
+      const track = downloads.find(d => d.sourceId === id && d.source === "youtube");
+      if (!track) return;
+      const localPath = await open({
+        multiple: false, directory: false,
+        filters: [{ name: "ADTS AAC", extensions: ["aac"] }],
+      });
+      if (typeof localPath !== "string") return;
+      if (!await confirm(t("settings.auditConfirm", { title: track.title }))) return;
+      const metadata = await invoke<AudioQualityMetadata>("replace_download_local_aac", { sourceId: id, localPath });
+      // The backend already replaced the file atomically. A SQLite metadata
+      // error must not claim the audio replacement failed.
+      let metadataSaved = true;
+      try {
+        const db = await getDb();
+        await db.execute("UPDATE cache SET bytes = $1 WHERE track_id = $2 AND downloaded = 1", [metadata.bytes, track.id]);
+      } catch {
+        metadataSaved = false;
+      }
+      setRows(prev => prev?.map(r => r[0] === id ? [id, { status: "normal", metadata }] : r) ?? null);
+      setMessage(t(metadataSaved ? "settings.auditDone" : "settings.auditDbWarning"));
+      await onChanged().catch(() => {});
+    } catch (err) {
+      setMessage(t("settings.auditReplaceFailed", { reason: String(err) }));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const findings = rows?.filter(([, r]) => r.status !== "normal");
+  return (
+    <>
+      <SettingRow label={t("settings.auditTitle")} description={t("settings.auditDesc")}>
+        <button onClick={scan} disabled={busy || !ready || !isTauri()}
+          className="rounded-md bg-surface-2 px-3 py-2 text-sm font-medium hover:bg-surface-3 disabled:opacity-40">
+          {t(busy ? "settings.auditBusy" : "settings.auditScan")}
+        </button>
+      </SettingRow>
+      {rows && (
+        <div className="space-y-2 py-3 text-sm" aria-live="polite">
+          <p className="text-muted">{t("settings.auditSummary", { count: rows.length, findings: findings?.length ?? 0 })}</p>
+          <ul className="max-h-64 space-y-2 overflow-y-auto">
+            {findings?.map(([id, report]) => {
+              const track = downloads.find(item => item.sourceId === id && item.source === "youtube");
+              return <li key={id} className="flex items-center justify-between gap-3 rounded-md bg-surface-2 p-2">
+                <div className="min-w-0"><p className="truncate">{track?.title ?? id}</p>
+                  <p className="text-xs text-muted">{t(qualityStatusKeys[report.status])}{report.metadata ? ` · ${report.metadata.bitrateKbps} kbps` : ""}</p>
+                </div>
+                {["low", "medium"].includes(report.status) && <button disabled={busy} className="shrink-0 rounded-md border border-border px-2 py-1.5 text-xs hover:bg-surface-3 disabled:opacity-40" onClick={() => replace(id)}>{t("settings.auditReplace")}</button>}
+              </li>;
+            })}
+          </ul>
+        </div>
+      )}
+      {message && <p className="py-2 text-sm text-muted" role="status">{message}</p>}
+    </>
+  );
+}
+
 function StorageSettings() {
   const t = useT();
   const downloadedIds = useLibraryStore((st) => st.downloadedIds);
@@ -722,6 +816,7 @@ function StorageSettings() {
           <option value="low">{t("settings.qualityLow")}</option>
         </select>
       </SettingRow>
+      <DownloadQualityAudit onChanged={load} />
       <SettingRow
         label={t("settings.autoDownload")}
         description={t("settings.autoDownloadDesc")}

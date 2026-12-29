@@ -1,4 +1,5 @@
 mod audio;
+mod audio_quality;
 mod browser_login;
 mod commands;
 mod covers;
@@ -513,6 +514,8 @@ pub fn run() {
             commands::delete_audio,
             commands::is_cached,
             commands::cache_files,
+            commands::scan_download_quality,
+            commands::replace_download_local_aac,
             commands::delete_cache_except,
             commands::prune_cache,
             commands::measure_loudness,
