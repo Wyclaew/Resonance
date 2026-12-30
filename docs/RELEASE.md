@@ -39,24 +39,16 @@ otomatik derler — sen sadece bir **etiket (tag)** push edersin.
    `npm run build` temiz geçmeli. Aynı denetim her push ve PR'da CI'da da koşar
    (`.github/workflows/check.yml`).
 
-4. Commit'le, sonra bir **sürüm etiketi** push et:
+4. Sürüm adayındaki değişiklikleri commit'le, önce **etiketsiz aday dalını** gönder. macOS ve Windows `Check` işleri ile yerel uygulama doğrulamasının tamamlanmasını bekle. Mevcut `main` ve en son yayınlanan etiketi doğrula; başka bir sürüm araya girdiyse dur.
+
+5. Denetimler geçince onaylı adayın `main` ile hızlı ileri birleştirmesini yap ve yalnız bu sürümün yeni etiketini gönder (eski etiketleri topluca gönderme veya değiştirme).
 
    ```bash
-   git add -A && git commit -m "v1.2.0"
-   git tag v1.2.0
-   git push origin main --tags
+   git tag -a v1.2.0 -m "Resonance 1.2.0" <doğrulanmış-commit>
+   git push origin refs/tags/v1.2.0
    ```
 
-   > Etiket zaten varsa: `git tag -d v1.2.0 && git push origin :refs/tags/v1.2.0` ile sil, sonra tekrar at.
-
-5. Etiket push'lanınca **GitHub Actions** otomatik başlar:
-   - macOS runner → `.dmg` üretir
-   - Windows runner → `.exe` üretir
-   - yt-dlp + ffmpeg'i indirip uygulamaya gömer (kurulum gerekmez)
-   - Bir **taslak (draft) Release** oluşturup dosyaları ekler
-
-6. GitHub → repo → **Releases** sekmesine git. Taslağı aç, gözden geçir,
-   **Publish release**'e bas. Artık `.dmg` ve `.exe` o sayfadan indirilebilir.
+6. Etiket push'lanınca **GitHub Actions** Mac `.dmg`, Windows `.exe`, güncelleyici imzaları ve `latest.json` üretir. Mevcut iş akışında `releaseDraft: false` ve `prerelease: false`: etiket göndermek **canlı yayın işlemi**dir, ikinci bir manuel yayın adımı yoktur. Dolayısıyla etiketi doğrulama öncesinde kullanma. İşler başarıyla bitince Releases sayfasında iki platformun varlığını, imzaları ve `latest.json` sürümünü doğrula.
 
 ## Notlar
 
