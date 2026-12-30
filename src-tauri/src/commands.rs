@@ -909,6 +909,8 @@ pub fn delete_audio(app: AppHandle, source_id: String) -> bool {
     if !ytdlp::is_valid_video_id(&source_id) {
         return false;
     }
+    let lock = ytdlp::inflight_lock(&source_id);
+    let Ok(_guard) = lock.try_lock() else { return false; };
     let mut removed = false;
     for ext in ["aac", "mp3", "m4a", "opus", "ogg", "flac", "wav", "webm"] {
         let p = dir.join(format!("{source_id}.{ext}"));
@@ -976,15 +978,26 @@ pub async fn replace_download_local_aac(app: AppHandle, audio: State<'_, AudioHa
     tauri::async_runtime::spawn_blocking(move || {
         let lock = ytdlp::inflight_lock(&source_id);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        if active.track_id.lock().map_err(|e| e.to_string())?.as_deref().map(|id| id.ends_with(&format!(":{source_id}"))).unwrap_or(false) {
-            return Err("Stop or change the current track before replacing".into());
+        {
+            let _gate = active.repair_gate.lock().map_err(|e| e.to_string())?;
+            if !active.idle_for_repair() {
+                return Err("Stop playback before replacing an audio file".into());
+            }
         }
         let old = ytdlp::find_cached(&cache, &source_id).ok_or("Missing cached file")?;
         let source = Path::new(&local_path);
         if old.extension().and_then(|e| e.to_str()) != Some("aac") || source.extension().and_then(|e| e.to_str()).map(|s| s.eq_ignore_ascii_case("aac")) != Some(true) {
             return Err("Only local ADTS AAC replacement is supported".into());
         }
-        crate::audio_quality::replace_with_local(&old, source, ytdlp::validate_local_aac).map_err(|e| e.to_string())
+        crate::audio_quality::replace_with_local(&old, source, |candidate| {
+            ytdlp::validate_local_aac(candidate)?;
+            let gate = active.repair_gate.lock().map_err(|_| std::io::Error::other("Playback state unavailable"))?;
+            if !active.idle_for_repair() {
+                return Err(std::io::Error::other("Playback started during validation; try again after stopping"));
+            }
+            // This guard is retained until the cache rename completes.
+            Ok(gate)
+        }).map_err(|e| e.to_string())
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -1052,6 +1065,11 @@ pub fn prune_cache(app: AppHandle, keep: Vec<String>, max_bytes: u64) -> ClearRe
         if total <= max_bytes {
             break;
         }
+        let Some(sid) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.split('.').next()) else { continue; };
+        let lock = ytdlp::inflight_lock(sid);
+        let Ok(_guard) = lock.try_lock() else { continue; };
+        // Ignore a file replaced after we measured the pruning candidate.
+        if std::fs::metadata(&path).map(|m| m.len()).ok() != Some(len) { continue; }
         if std::fs::remove_file(&path).is_ok() {
             total = total.saturating_sub(len);
             out.deleted_bytes += len;
@@ -1089,9 +1107,11 @@ pub fn delete_cache_except(app: AppHandle, keep: Vec<String>) -> ClearResult {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             let sid = name.split('.').next().unwrap_or("").to_string();
-            if sid.is_empty() || keep.contains(&sid) {
+            if sid.is_empty() || keep.contains(&sid) || name.contains(".part") || name.contains(".stream.") {
                 continue;
             }
+            let lock = ytdlp::inflight_lock(&sid);
+            let Ok(_guard) = lock.try_lock() else { continue; };
             if let Ok(meta) = e.metadata() {
                 let len = meta.len();
                 if std::fs::remove_file(e.path()).is_ok() {

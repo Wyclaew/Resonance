@@ -693,7 +693,10 @@ function DownloadQualityAudit({ onChanged }: { onChanged: () => Promise<void> })
       let metadataSaved = true;
       try {
         const db = await getDb();
-        await db.execute("UPDATE cache SET bytes = $1 WHERE track_id = $2 AND downloaded = 1", [metadata.bytes, track.id]);
+        const result = await db.execute(`UPDATE cache SET bytes = $1 WHERE track_id = $2 AND downloaded = 1
+          AND EXISTS (SELECT 1 FROM tracks WHERE id = $2 AND source = 'youtube' AND source_id = $3)`,
+          [metadata.bytes, track.id, id]);
+        if (result.rowsAffected !== 1) metadataSaved = false;
       } catch {
         metadataSaved = false;
       }

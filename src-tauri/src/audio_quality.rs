@@ -99,7 +99,7 @@ fn eligible(old: Metadata, new: Metadata) -> bool {
 /// Copy a user-selected same-recording ADTS file into the cache, then atomically
 /// replace the old file only when the caller has validated local decoding and
 /// the measured quality and duration checks pass. The input is never altered.
-pub fn replace_with_local(old_path: &Path, source_path: &Path, validate: impl FnOnce(&Path)->io::Result<()>) -> io::Result<Metadata> {
+pub fn replace_with_local<G>(old_path: &Path, source_path: &Path, validate: impl FnOnce(&Path)->io::Result<G>) -> io::Result<Metadata> {
     if old_path.canonicalize()? == source_path.canonicalize()? {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Choose a different local file"));
     }
@@ -118,12 +118,27 @@ pub fn replace_with_local(old_path: &Path, source_path: &Path, validate: impl Fn
         if !eligible(old, new) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "Replacement is not measurably better, or duration/format differs"));
         }
-        validate(&tmp)?;
+        // Retain an optional caller lease (playback gate) until this closure exits.
+        let _lease = validate(&tmp)?;
         let after = fs::symlink_metadata(old_path)?;
         if !after.file_type().is_file() || after.len() != before.len() || after.modified()? != before.modified()? {
             return Err(io::Error::new(io::ErrorKind::Other, "Existing file changed; try again"));
         }
-        fs::rename(&tmp, old_path)?;
+        // Keep the original outside ordinary cache pruning. Hard-linking retains
+        // its inode on supported filesystems and fails safely if unavailable.
+        let backups = old_path.parent().ok_or_else(invalid)?.join(".quality-backups");
+        match fs::create_dir(&backups) {
+            Ok(()) => {},
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {},
+            Err(e) => return Err(e),
+        }
+        if !fs::symlink_metadata(&backups)?.file_type().is_dir() { return Err(invalid()); }
+        let backup = backups.join(format!("{name}.before-{ts}"));
+        fs::hard_link(old_path, &backup)?;
+        if let Err(e) = fs::rename(&tmp, old_path) {
+            let _ = fs::remove_file(&backup);
+            return Err(e);
+        }
         Ok(new)
     })();
     if outcome.is_err() { let _ = fs::remove_file(&tmp); }
@@ -170,13 +185,16 @@ mod tests {
         let high = frames(375,1000);
         std::fs::write(&old,&low).unwrap();
         std::fs::write(&candidate,&high).unwrap();
-        assert!(replace_with_local(&old,&candidate, |_| Err(invalid())).is_err());
+        assert!(replace_with_local(&old,&candidate, |_| Err::<(), _>(invalid())).is_err());
         assert_eq!(std::fs::read(&old).unwrap(), low);
         assert_eq!(std::fs::read(&candidate).unwrap(), high);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         assert!(replace_with_local(&old,&candidate, |_| Ok(())).is_ok());
         assert_eq!(std::fs::read(&old).unwrap(), high);
         assert_eq!(std::fs::read(&candidate).unwrap(), high);
+        let backups = std::fs::read_dir(dir.join(".quality-backups")).unwrap().collect::<Result<Vec<_>,_>>().unwrap();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read(backups[0].path()).unwrap(), low);
         assert!(replace_with_local(&old,&candidate, |_| Ok(())).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }

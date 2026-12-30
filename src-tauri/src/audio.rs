@@ -179,6 +179,24 @@ pub struct Shared {
     /// kurtarma, kullanıcı bu arada duraklattıysa müziği BAŞLATMAZ.
     pub want_play: AtomicBool,
     pub track_id: Mutex<Option<String>>,
+    // Repair commits exclude newly queued loads, not just the last decoded track ID.
+    pub repair_gate: Mutex<()>,
+    queued_loads: AtomicU64,
+}
+
+impl Shared {
+    /// Caller holds repair_gate. Deliberately conservative: no current (even
+    /// paused) track and no queued/in-progress load may be present.
+    pub fn idle_for_repair(&self) -> bool {
+        self.queued_loads.load(Ordering::SeqCst) == 0
+            && !self.want_play.load(Ordering::SeqCst)
+            && self.track_id.lock().map(|id| id.is_none()).unwrap_or(false)
+    }
+}
+
+struct PendingLoad<'a>(&'a AtomicU64);
+impl Drop for PendingLoad<'_> {
+    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
 }
 
 pub struct AudioHandle {
@@ -192,6 +210,9 @@ pub struct AudioHandle {
 
 impl AudioHandle {
     pub fn send(&self, cmd: AudioCmd) {
+        let _gate = self.shared.repair_gate.lock().unwrap_or_else(|e| e.into_inner());
+        let load = matches!(&cmd, AudioCmd::Load { .. });
+        if load { self.shared.queued_loads.fetch_add(1, Ordering::SeqCst); }
         match cmd {
             AudioCmd::Play => self.shared.want_play.store(true, Ordering::SeqCst),
             AudioCmd::Pause | AudioCmd::Stop => {
@@ -199,9 +220,8 @@ impl AudioHandle {
             }
             _ => {}
         }
-        if let Ok(tx) = self.tx.lock() {
-            let _ = tx.send(cmd);
-        }
+        let sent = self.tx.lock().map(|tx| tx.send(cmd).is_ok()).unwrap_or(false);
+        if load && !sent { self.shared.queued_loads.fetch_sub(1, Ordering::SeqCst); }
     }
 }
 
@@ -311,6 +331,7 @@ fn audio_loop(
                     stream_failed: failed_flag,
                     growing,
                 } => {
+                    let _pending = PendingLoad(&shared.queued_loads);
                     // ⭐ CROSSFADE: eskiyi ÖLDÜRME, söndürme listesine al.
                     // Yeni parça 0 sesten açılır; ikisi birlikte çalarken
                     // aşağıdaki döngü rampaları uygular.

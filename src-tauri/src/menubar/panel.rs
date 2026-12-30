@@ -512,14 +512,14 @@ impl Bar {
     }
 
     fn open(&self) {
-        // Geri çekilirken yeniden açılıyorsa yeri değişmez, yay kaldığı yerden döner.
-        if self.placement.get().is_none() {
-            let Some((logo, screen)) = self.anchor() else {
-                log::warn!("menü çubuğu simgesinin yeri okunamadı");
-                self.phase.set(Phase::Closed);
-                return;
-            };
-            let placement = Placement::new(logo, screen);
+        let Some((logo, screen)) = self.anchor() else {
+            log::warn!("menü çubuğu simgesinin yeri okunamadı");
+            self.phase.set(Phase::Closed);
+            return;
+        };
+        let placement = Placement::new(logo, screen);
+        // A closing spring is reused only at the *current* tray position.
+        if self.placement.get() != Some(placement) {
             self.placement.set(Some(placement));
             self.last_pointer.set(OUTSIDE); // içerik kapanırken işareti sildi
             self.panel.setFrame_display(ns(placement.window()), false);
@@ -529,6 +529,17 @@ impl Bar {
         }
         self.tab.orderFrontRegardless();
         self.panel.orderFrontRegardless();
+    }
+
+    /// A real tray event in another screen/Space should recover a panel which
+    /// is logically open but not actually visible there. Do not steal focus.
+    fn recover_visible_anchor(&self) -> bool {
+        if !self.phase.get().wants_open() || !self.showing() { return false; }
+        let Some((logo, screen)) = self.anchor() else { return false; };
+        let changed = self.placement.get() != Some(Placement::new(logo, screen))
+            || !self.panel.isVisible() || !self.panel.isOnActiveSpace();
+        if changed { self.open(); }
+        changed
     }
 
     fn prepare_tab(&self, placement: &Placement) {
@@ -1035,6 +1046,7 @@ pub fn on_tray_event(app: &AppHandle, event: &TrayIconEvent) {
     let Some(b) = b else { return };
     match event {
         TrayIconEvent::Enter { .. } | TrayIconEvent::Move { .. } => {
+            b.recover_visible_anchor();
             if !b.phase.get().is_pinned() {
                 b.start_sampling();
             }
@@ -1044,7 +1056,7 @@ pub fn on_tray_event(app: &AppHandle, event: &TrayIconEvent) {
             button_state: MouseButtonState::Up,
             ..
         } => {
-            b.handle(Event::ClickLogo);
+            if !b.recover_visible_anchor() { b.handle(Event::ClickLogo); }
         }
         _ => {}
     }
