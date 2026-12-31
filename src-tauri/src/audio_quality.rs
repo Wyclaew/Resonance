@@ -31,6 +31,7 @@ fn inspect_reader(mut r: impl Read + Seek, bytes: u64) -> io::Result<Metadata> {
     let mut frames = 0u64;
     let mut samples = 0u64;
     let mut offset = 0u64;
+    let mut payload = 0u64;
     let mut rate = 0;
     let mut channels = 0;
     // Bound pathological corrupt inputs and scan only complete files.
@@ -44,7 +45,10 @@ fn inspect_reader(mut r: impl Read + Seek, bytes: u64) -> io::Result<Metadata> {
         if rate != next_rate || channels != next_channels || next_channels == 0 { return Err(invalid()); }
         let size = (((h[3] & 3) as u64) << 11) | ((h[4] as u64) << 3) | ((h[5] as u64) >> 5);
         let header = if h[1] & 1 == 0 { 9 } else { 7 };
-        if size < header || size > bytes - offset { return Err(invalid()); }
+        // Multi-block CRC ADTS has additional positions/CRC fields; rather than
+        // counting those as audio payload, reject that uncommon format.
+        if (header == 9 && h[6] & 3 != 0) || size <= header || size > bytes - offset { return Err(invalid()); }
+        payload += size - header;
         r.seek(SeekFrom::Current(size as i64 - 7))?;
         offset += size;
         samples += 1024 * (1 + (h[6] & 3) as u64);
@@ -52,7 +56,7 @@ fn inspect_reader(mut r: impl Read + Seek, bytes: u64) -> io::Result<Metadata> {
     }
     if offset != bytes || samples < 1024 || rate == 0 { return Err(invalid()); }
     let duration_ms = samples * 1000 / rate as u64;
-    let bitrate_kbps = (bytes * 8 * rate as u64 / samples / 1000) as u32;
+    let bitrate_kbps = (payload * 8 * rate as u64 / samples / 1000) as u32;
     Ok(Metadata { bitrate_kbps, core_sample_rate: rate, channels_config: channels, duration_ms, bytes })
 }
 
@@ -99,11 +103,14 @@ fn eligible(old: Metadata, new: Metadata) -> bool {
 /// Copy a user-selected same-recording ADTS file into the cache, then atomically
 /// replace the old file only when the caller has validated local decoding and
 /// the measured quality and duration checks pass. The input is never altered.
-pub fn replace_with_local<G>(old_path: &Path, source_path: &Path, validate: impl FnOnce(&Path)->io::Result<G>) -> io::Result<Metadata> {
+pub fn replace_with_local<G>(old_path: &Path, source_path: &Path, expected_bytes: u64,
+    validate: impl FnOnce(&Path, Metadata)->io::Result<G>,
+    finish: impl FnOnce(&mut G)->io::Result<()>) -> io::Result<Metadata> {
     if old_path.canonicalize()? == source_path.canonicalize()? {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Choose a different local file"));
     }
     let before = fs::symlink_metadata(old_path)?;
+    if before.len() != expected_bytes { return Err(io::Error::other("Existing file size changed; rescan")); }
     let old = inspect(old_path)?;
     let mut src = open_regular(source_path)?;
     let name = old_path.file_name().ok_or_else(invalid)?.to_string_lossy();
@@ -119,7 +126,7 @@ pub fn replace_with_local<G>(old_path: &Path, source_path: &Path, validate: impl
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "Replacement is not measurably better, or duration/format differs"));
         }
         // Retain an optional caller lease (playback gate) until this closure exits.
-        let _lease = validate(&tmp)?;
+        let mut lease = validate(&tmp, new)?;
         let after = fs::symlink_metadata(old_path)?;
         if !after.file_type().is_file() || after.len() != before.len() || after.modified()? != before.modified()? {
             return Err(io::Error::new(io::ErrorKind::Other, "Existing file changed; try again"));
@@ -138,6 +145,16 @@ pub fn replace_with_local<G>(old_path: &Path, source_path: &Path, validate: impl
         if let Err(e) = fs::rename(&tmp, old_path) {
             let _ = fs::remove_file(&backup);
             return Err(e);
+        }
+        // The caller has locked/updated the exact DB row in a transaction. If
+        // committing fails, put the original inode back atomically. Retain
+        // backup if even restoration fails, so recovery remains possible.
+        if let Err(commit_error) = finish(&mut lease) {
+            let restore = fs::hard_link(&backup, &tmp).and_then(|_| fs::rename(&tmp, old_path));
+            match restore {
+                Ok(()) => { let _ = fs::remove_file(&backup); return Err(commit_error); }
+                Err(restore_error) => return Err(io::Error::other(format!("Metadata commit failed: {commit_error}; original preserved in {}: {restore_error}", backup.display()))),
+            }
         }
         Ok(new)
     })();
@@ -165,14 +182,17 @@ mod tests {
     }
     #[test] fn rate_and_upgrade() {
         let low=measure(145,1000);
-        let high=measure(375,1000);
+        let high=measure(390,1000);
         assert_eq!(classification(low), "low");
         assert_eq!(classification(high), "normal");
         assert_eq!(classification(measure(330,1000)), "medium");
+        // 373-byte frames look >=128 kbps with 7-byte headers; true payload is 126.
+        assert_eq!(measure(373,1000).bitrate_kbps, 126);
+        assert_eq!(classification(measure(373,1000)), "medium");
         assert_eq!(classification(Metadata {channels_config: 1, ..low}), "unknown");
         assert!(eligible(low,high));
         assert!(!eligible(high,low));
-        assert!(!eligible(low,measure(375, 500)));
+        assert!(!eligible(low,measure(390, 500)));
         assert!(!eligible(low,measure(200,1000)));
     }
 
@@ -182,20 +202,24 @@ mod tests {
         let old = dir.join("old.aac");
         let candidate = dir.join("candidate.aac");
         let low = frames(145,1000);
-        let high = frames(375,1000);
+        let high = frames(390,1000);
         std::fs::write(&old,&low).unwrap();
         std::fs::write(&candidate,&high).unwrap();
-        assert!(replace_with_local(&old,&candidate, |_| Err::<(), _>(invalid())).is_err());
+        assert!(replace_with_local(&old,&candidate, low.len() as u64, |_, _| Err::<(), _>(invalid()), |_| Ok(())).is_err());
         assert_eq!(std::fs::read(&old).unwrap(), low);
         assert_eq!(std::fs::read(&candidate).unwrap(), high);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
-        assert!(replace_with_local(&old,&candidate, |_| Ok(())).is_ok());
+        // A failed commit must restore bytes, not merely warn after changing.
+        assert!(replace_with_local(&old,&candidate, low.len() as u64, |_, _| Ok(()), |_| Err(invalid())).is_err());
+        assert_eq!(std::fs::read(&old).unwrap(), low);
+        assert_eq!(std::fs::read_dir(dir.join(".quality-backups")).unwrap().count(), 0);
+        assert!(replace_with_local(&old,&candidate, low.len() as u64, |_, _| Ok(()), |_| Ok(())).is_ok());
         assert_eq!(std::fs::read(&old).unwrap(), high);
         assert_eq!(std::fs::read(&candidate).unwrap(), high);
         let backups = std::fs::read_dir(dir.join(".quality-backups")).unwrap().collect::<Result<Vec<_>,_>>().unwrap();
         assert_eq!(backups.len(), 1);
         assert_eq!(std::fs::read(backups[0].path()).unwrap(), low);
-        assert!(replace_with_local(&old,&candidate, |_| Ok(())).is_err());
+        assert!(replace_with_local(&old,&candidate, low.len() as u64, |_, _| Ok(()), |_| Ok(())).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test] fn truncated_is_unknown() {

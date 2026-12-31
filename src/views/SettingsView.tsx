@@ -681,27 +681,25 @@ function DownloadQualityAudit({ onChanged }: { onChanged: () => Promise<void> })
     try {
       const track = downloads.find(d => d.sourceId === id && d.source === "youtube");
       if (!track) return;
+      const db = await getDb();
+      const [expected] = await db.select<{ path: string; bytes: number }[]>(
+        `SELECT c.file_path AS path, c.bytes FROM cache c JOIN tracks t ON c.track_id = t.id
+         WHERE t.id = $1 AND t.source = 'youtube' AND t.source_id = $2 AND c.downloaded = 1 AND c.format = 'aac'`,
+        [track.id, id]);
+      if (!expected || expected.bytes !== rows?.find(r => r[0] === id)?.[1].metadata?.bytes) {
+        throw new Error("Download changed; rescan");
+      }
       const localPath = await open({
         multiple: false, directory: false,
         filters: [{ name: "ADTS AAC", extensions: ["aac"] }],
       });
       if (typeof localPath !== "string") return;
       if (!await confirm(t("settings.auditConfirm", { title: track.title }))) return;
-      const metadata = await invoke<AudioQualityMetadata>("replace_download_local_aac", { sourceId: id, localPath });
-      // The backend already replaced the file atomically. A SQLite metadata
-      // error must not claim the audio replacement failed.
-      let metadataSaved = true;
-      try {
-        const db = await getDb();
-        const result = await db.execute(`UPDATE cache SET bytes = $1 WHERE track_id = $2 AND downloaded = 1
-          AND EXISTS (SELECT 1 FROM tracks WHERE id = $2 AND source = 'youtube' AND source_id = $3)`,
-          [metadata.bytes, track.id, id]);
-        if (result.rowsAffected !== 1) metadataSaved = false;
-      } catch {
-        metadataSaved = false;
-      }
+      const metadata = await invoke<AudioQualityMetadata>("replace_download_local_aac", {
+        trackId: track.id, sourceId: id, expectedPath: expected.path, expectedBytes: expected.bytes, localPath,
+      });
       setRows(prev => prev?.map(r => r[0] === id ? [id, { status: "normal", metadata }] : r) ?? null);
-      setMessage(t(metadataSaved ? "settings.auditDone" : "settings.auditDbWarning"));
+      setMessage(t("settings.auditDone"));
       await onChanged().catch(() => {});
     } catch (err) {
       setMessage(t("settings.auditReplaceFailed", { reason: String(err) }));

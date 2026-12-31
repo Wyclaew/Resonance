@@ -971,10 +971,11 @@ pub async fn scan_download_quality(app: AppHandle, source_ids: Vec<String>) -> R
 /// Replace cached ADTS only with a local file selected by the user; never
 /// transcode to a higher bitrate or obtain audio from an external source.
 #[tauri::command]
-pub async fn replace_download_local_aac(app: AppHandle, audio: State<'_, AudioHandle>, source_id: String, local_path: String) -> Result<crate::audio_quality::Metadata, String> {
+pub async fn replace_download_local_aac(app: AppHandle, audio: State<'_, AudioHandle>, track_id: String, source_id: String, expected_path: String, expected_bytes: u64, local_path: String) -> Result<crate::audio_quality::Metadata, String> {
     if !ytdlp::is_valid_video_id(&source_id) { return Err("Invalid track".into()); }
     let cache = audio_cache_dir(&app).map_err(|e| e.to_string())?;
     let active = audio.shared.clone();
+    let db_path = crate::db_guard::db_file(&app.path().app_config_dir().map_err(|e| e.to_string())?);
     tauri::async_runtime::spawn_blocking(move || {
         let lock = ytdlp::inflight_lock(&source_id);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -985,20 +986,90 @@ pub async fn replace_download_local_aac(app: AppHandle, audio: State<'_, AudioHa
             }
         }
         let old = ytdlp::find_cached(&cache, &source_id).ok_or("Missing cached file")?;
+        // Never select a different cached path than the one the user saw.
+        if old != Path::new(&expected_path) { return Err("Cached file changed; rescan".into()); }
         let source = Path::new(&local_path);
         if old.extension().and_then(|e| e.to_str()) != Some("aac") || source.extension().and_then(|e| e.to_str()).map(|s| s.eq_ignore_ascii_case("aac")) != Some(true) {
             return Err("Only local ADTS AAC replacement is supported".into());
         }
-        crate::audio_quality::replace_with_local(&old, source, |candidate| {
+        crate::audio_quality::replace_with_local(&old, source, expected_bytes, |candidate, new| {
             ytdlp::validate_local_aac(candidate)?;
             let gate = active.repair_gate.lock().map_err(|_| std::io::Error::other("Playback state unavailable"))?;
             if !active.idle_for_repair() {
                 return Err(std::io::Error::other("Playback started during validation; try again after stopping"));
             }
-            // This guard is retained until the cache rename completes.
-            Ok(gate)
+            // Reserve SQLite's writer before the filesystem commit. The CAS
+            // also rejects a relink, another download, or a path shared by a
+            // second track. No transaction is held during decode/copy.
+            let conn = tauri::async_runtime::block_on(begin_quality_commit(
+                &db_path, &track_id, &source_id, &expected_path, expected_bytes, new.bytes,
+            )).map_err(std::io::Error::other)?;
+            Ok((gate, conn))
+        }, |(_gate, conn)| {
+            tauri::async_runtime::block_on(async {
+                match sqlx::query("COMMIT").execute(&mut *conn).await {
+                    Ok(_) => Ok(()),
+                    Err(err) => {
+                        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                        Err(std::io::Error::other(err))
+                    }
+                }
+            })
         }).map_err(|e| e.to_string())
     }).await.map_err(|e| e.to_string())?
+}
+
+const QUALITY_CAS: &str = "UPDATE cache SET bytes = ?1 WHERE track_id = ?2
+  AND downloaded = 1 AND file_path = ?3 AND bytes = ?4 AND format = 'aac'
+  AND EXISTS (SELECT 1 FROM tracks WHERE id = ?2 AND source = 'youtube' AND source_id = ?5)
+  AND NOT EXISTS (SELECT 1 FROM cache c WHERE c.track_id != ?2 AND c.file_path = ?3 AND c.downloaded = 1)";
+
+async fn begin_quality_commit(db_path: &Path, track_id: &str, source_id: &str, path: &str,
+    bytes: u64, new_bytes: u64) -> std::io::Result<sqlx::SqliteConnection> {
+    use sqlx::ConnectOptions;
+    let mut conn = sqlx::sqlite::SqliteConnectOptions::new().filename(db_path)
+        .create_if_missing(false).busy_timeout(std::time::Duration::from_secs(2))
+        .connect().await.map_err(std::io::Error::other)?;
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut conn).await.map_err(std::io::Error::other)?;
+    let changed = sqlx::query(QUALITY_CAS)
+        .bind(i64::try_from(new_bytes).map_err(std::io::Error::other)?)
+        .bind(track_id).bind(path).bind(i64::try_from(bytes).map_err(std::io::Error::other)?)
+        .bind(source_id).execute(&mut conn).await.map_err(std::io::Error::other)?;
+    if changed.rows_affected() != 1 {
+        return Err(std::io::Error::other("Download identity or cache changed; rescan"));
+    }
+    Ok(conn)
+}
+
+#[cfg(test)]
+mod quality_cas_tests {
+    use super::QUALITY_CAS;
+    use sqlx::Connection;
+
+    #[test]
+    fn exact_download_identity_required_before_replace() {
+        tauri::async_runtime::block_on(async {
+            for change in ["", "UPDATE tracks SET source_id = 'relinked'", "UPDATE cache SET bytes = 101",
+                "UPDATE cache SET file_path = 'new.aac'", "UPDATE cache SET downloaded = 0",
+                "INSERT INTO cache VALUES ('other','old.aac',100,1,'aac')"] {
+                let mut conn = sqlx::SqliteConnection::connect("sqlite::memory:").await.unwrap();
+                sqlx::raw_sql("CREATE TABLE tracks(id TEXT PRIMARY KEY,source TEXT,source_id TEXT);
+                    CREATE TABLE cache(track_id TEXT PRIMARY KEY,file_path TEXT,bytes INTEGER,downloaded INTEGER,format TEXT);
+                    INSERT INTO tracks VALUES ('t','youtube','old');
+                    INSERT INTO cache VALUES ('t','old.aac',100,1,'aac');")
+                    .execute(&mut conn).await.unwrap();
+                if !change.is_empty() { sqlx::query(change).execute(&mut conn).await.unwrap(); }
+                sqlx::query("BEGIN IMMEDIATE").execute(&mut conn).await.unwrap();
+                let n = sqlx::query(QUALITY_CAS).bind(200_i64).bind("t").bind("old.aac").bind(100_i64).bind("old")
+                    .execute(&mut conn).await.unwrap().rows_affected();
+                assert_eq!(n, if change.is_empty() {1} else {0}, "{change}");
+                sqlx::query("ROLLBACK").execute(&mut conn).await.unwrap();
+                let bytes: i64 = sqlx::query_scalar("SELECT bytes FROM cache WHERE track_id = 't'")
+                    .fetch_one(&mut conn).await.unwrap();
+                assert_eq!(bytes, if change.contains("bytes = 101") {101} else {100});
+            }
+        });
+    }
 }
 
 /// ⭐ ÖNBELLEK BUDAMA (LRU) — otomatik boyut sınırı.

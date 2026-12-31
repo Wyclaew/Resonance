@@ -182,6 +182,7 @@ pub struct Shared {
     // Repair commits exclude newly queued loads, not just the last decoded track ID.
     pub repair_gate: Mutex<()>,
     queued_loads: AtomicU64,
+    fading_active: AtomicBool,
 }
 
 impl Shared {
@@ -190,8 +191,24 @@ impl Shared {
     pub fn idle_for_repair(&self) -> bool {
         self.queued_loads.load(Ordering::SeqCst) == 0
             && !self.want_play.load(Ordering::SeqCst)
+            && !self.playing.load(Ordering::SeqCst)
+            && !self.fading_active.load(Ordering::SeqCst)
             && self.track_id.lock().map(|id| id.is_none()).unwrap_or(false)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn repair_rejects_playing_and_fading_sinks_after_stop_intent() {
+    let shared = Shared::default();
+    assert!(shared.idle_for_repair());
+    shared.playing.store(true, Ordering::SeqCst);
+    assert!(!shared.idle_for_repair());
+    shared.playing.store(false, Ordering::SeqCst);
+    shared.fading_active.store(true, Ordering::SeqCst);
+    assert!(!shared.idle_for_repair());
+    shared.fading_active.store(false, Ordering::SeqCst);
+    assert!(shared.idle_for_repair());
 }
 
 struct PendingLoad<'a>(&'a AtomicU64);
@@ -396,6 +413,7 @@ fn audio_loop(
                     load_id = new_load;
                     if fade_ms > 0 && !sink.empty() {
                         let old = std::mem::replace(&mut sink, fresh);
+                        shared.fading_active.store(true, Ordering::SeqCst);
                         fading.push(Fading {
                             sink: old,
                             t0: Instant::now(),
@@ -473,6 +491,9 @@ fn audio_loop(
                 AudioCmd::Pause => sink.pause(),
                 AudioCmd::Stop => {
                     sink.stop();
+                    for f in fading.drain(..) { f.sink.stop(); }
+                    shared.fading_active.store(false, Ordering::SeqCst);
+                    fade_in = None;
                     shared.position_ms.store(0, Ordering::Relaxed);
                     if let Ok(mut g) = shared.track_id.lock() {
                         *g = None;
@@ -559,6 +580,7 @@ fn audio_loop(
                 true
             }
         });
+        shared.fading_active.store(!fading.is_empty(), Ordering::SeqCst);
         // Açılan: hedef ses seviyesine yükselir. `volume` bu sırada kullanıcı
         // tarafından değiştirilebilir; rampa her zaman GÜNCEL değeri kullanır.
         if let Some((t0, dur)) = fade_in {
